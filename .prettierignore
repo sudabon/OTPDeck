@@ -5,3 +5,5 @@ openspec/
 SPEC.md
 README.md
 pnpm-lock.yaml
+test-results
+playwright-report

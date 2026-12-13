@@ -1,0 +1,289 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, test, vi } from 'vitest';
+import { createVaultBlob, verifyVaultPassword } from '../../../src/crypto/vaultCrypto';
+import { createEmptyVault, createFolder, addEntry } from '../../../src/core/tree';
+import { ROOT_ID, type FolderNode, type Result, type TreeError, type Vault } from '../../../src/core/types';
+import { PasswordPromptDialog } from '../../../src/ui/dialogs/PasswordPromptDialog';
+import { Panel } from '../../../src/ui/screens/Panel';
+import { createBrowseStore } from '../../../src/ui/store';
+import { createSmallVault, generateBase32Secret } from '../../fixtures/vaults';
+import { createUnlockedHarness } from './helpers';
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+function unwrap(res: Result<Vault, TreeError>): Vault {
+  if (!res.ok) throw new Error(`Tree error: ${res.error.code}`);
+  return res.value;
+}
+
+describe('ゴミ箱・削除・完全削除・元に戻す (8.1–8.5, 9.2)', () => {
+  test('8.1 削除確認ダイアログ（単一エントリ・フォルダ・複数）、キャンセル、一覧・検索・最近使ったから除外', async () => {
+    const { vault, ids } = createSmallVault();
+    const { store, setupUser, disconnect } = await createUnlockedHarness(vault);
+    const user = setupUser();
+    render(<Panel store={store} />);
+
+    // フォルダ削除確認に配下エントリ数が出る（サービスA は prod/admin + stg/admin = 2件）
+    await user.click(screen.getByTestId(`row-menu-button-${ids.serviceA}`));
+    await user.click(screen.getByRole('menuitem', { name: '削除' }));
+    const folderConfirm = screen.getByRole('alertdialog', { name: 'ゴミ箱に移動' });
+    expect(folderConfirm.textContent).toContain(
+      '『サービスA』をゴミ箱に移動しますか？ 配下のエントリ 2 件も移動します',
+    );
+
+    // キャンセルで変わらない
+    await user.click(within(folderConfirm).getByRole('button', { name: 'キャンセル' }));
+    expect(screen.getByTestId(`folder-row-${ids.serviceA}`)).toBeTruthy();
+
+    // 複数選択（サービスA + personal = 2項目、エントリ3件）の削除確認
+    await user.click(screen.getByRole('button', { name: '編集モード' }));
+    await user.click(screen.getByTestId(`select-${ids.serviceA}`));
+    await user.click(screen.getByTestId(`select-${ids.personal}`));
+    await user.click(within(screen.getByTestId('selection-action-bar')).getByRole('button', { name: '削除' }));
+
+    const multiConfirm = screen.getByRole('alertdialog', { name: 'ゴミ箱に移動' });
+    expect(multiConfirm.textContent).toContain(
+      '2 項目をゴミ箱に移動しますか？ エントリ 3 件が含まれます',
+    );
+    await user.click(within(multiConfirm).getByRole('button', { name: 'ゴミ箱に移動' }));
+
+    await waitFor(() => {
+      expect(screen.queryByTestId(`folder-row-${ids.serviceA}`)).toBeNull();
+      expect(screen.queryByTestId(`entry-row-${ids.personal}`)).toBeNull();
+    });
+
+    // 検索結果にも出ない
+    await user.type(screen.getByRole('searchbox', { name: '検索' }), 'admin');
+    expect(screen.getByText('一致するエントリはありません')).toBeTruthy();
+
+    disconnect();
+  });
+
+  test('8.2 & 8.3 & 8.5 ゴミ箱画面（空状態・一覧・コード非表示・復元とホームフォールバック・完全削除・空にする・Undo破棄）', async () => {
+    let seq = 0;
+    const ctx = () => ({ now: 1000 + seq, genId: () => `tr-${++seq}` });
+    let v = createEmptyVault(ctx());
+    v = unwrap(createFolder(v, ROOT_ID, 'サービスA', undefined, undefined, ctx())); // tr-1
+    v = unwrap(createFolder(v, 'tr-1', 'prod', undefined, 'prod', ctx())); // tr-2
+    v = unwrap(
+      addEntry(
+        v,
+        'tr-2',
+        { name: 'admin', otp: { secret: generateBase32Secret(1), algorithm: 'SHA1', digits: 6, period: 30 } },
+        undefined,
+        ctx(),
+      ),
+    ); // tr-3
+    v = unwrap(createFolder(v, ROOT_ID, 'サービスC', undefined, undefined, ctx())); // tr-4
+    v = unwrap(
+      addEntry(
+        v,
+        'tr-4',
+        { name: 'sub-entry', otp: { secret: generateBase32Secret(2), algorithm: 'SHA1', digits: 6, period: 30 } },
+        undefined,
+        ctx(),
+      ),
+    ); // tr-5
+
+    const { store, clipboardWrite, setupUser, disconnect } = await createUnlockedHarness(v);
+    const user = setupUser();
+    render(<Panel store={store} />);
+
+    // 空の状態でゴミ箱を開く
+    await user.click(screen.getByRole('button', { name: 'メニュー' }));
+    await user.click(screen.getByRole('menuitem', { name: 'ゴミ箱' }));
+    expect(screen.getByTestId('trash-empty').textContent).toBe('ゴミ箱は空です');
+    expect((screen.getByRole('button', { name: 'ゴミ箱を空にする' }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    await user.click(screen.getByRole('button', { name: '戻る' }));
+
+    // 先に admin (tr-3) をゴミ箱へ、次に サービスC (tr-4) をゴミ箱へ
+    await user.click(screen.getByRole('button', { name: 'サービスA を開く' }));
+    await user.click(screen.getByRole('button', { name: 'prod を開く' }));
+    await user.click(screen.getByTestId('row-menu-button-tr-3'));
+    await user.click(screen.getByRole('menuitem', { name: '削除' }));
+    await user.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', { name: 'ゴミ箱に移動' }),
+    );
+    await waitFor(() => expect(screen.queryByTestId('entry-row-tr-3')).toBeNull());
+
+    await user.click(screen.getByRole('button', { name: 'ホーム' }));
+    await user.click(screen.getByTestId('row-menu-button-tr-4'));
+    await user.click(screen.getByRole('menuitem', { name: '削除' }));
+    await user.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', { name: 'ゴミ箱に移動' }),
+    );
+    await waitFor(() => expect(screen.queryByTestId('folder-row-tr-4')).toBeNull());
+
+    // ゴミ箱を開く → サービスC, admin の順（新しい順）
+    await user.click(screen.getByRole('button', { name: 'メニュー' }));
+    await user.click(screen.getByRole('menuitem', { name: 'ゴミ箱' }));
+
+    const rows = within(screen.getByTestId('trash-list')).getAllByRole('listitem');
+    expect(rows.map((r) => within(r).getByTestId('trash-item-name').textContent)).toEqual([
+      'サービスC',
+      'admin',
+    ]);
+    expect(within(rows[0]!).getByTestId('trash-item-count').textContent).toContain('1 件');
+    expect(within(rows[1]!).getByTestId('trash-item-path').textContent).toBe(
+      'ホーム / サービスA / prod',
+    );
+    // コードは表示されず、クリックしてもコピーしない
+    expect(screen.queryByTestId('current-code')).toBeNull();
+    await user.click(rows[1]!);
+    expect(clipboardWrite).not.toHaveBeenCalled();
+
+    // admin を復元 → 元の場所のパス付きトースト
+    await user.click(within(rows[1]!).getByRole('button', { name: '復元' }));
+    await waitFor(() => {
+      expect(screen.getByTestId('toast').textContent).toContain(
+        '『admin』を復元しました（ホーム / サービスA / prod）',
+      );
+    });
+    expect(store.getSnapshot().vault!.nodes['tr-3']?.parentId).toBe('tr-2');
+
+    // サービスC を完全削除（誤パスワード拒否 → 正パスワード確定 → undo が破棄される）
+    const serviceCRow = screen.getByTestId('trash-row-tr-4');
+    await user.click(within(serviceCRow).getByRole('button', { name: '完全削除' }));
+    const prompt = screen.getByTestId('password-prompt-dialog');
+    expect(prompt.textContent).toContain('『サービスC』を完全に削除します');
+    expect(prompt.textContent).toContain('この操作は元に戻せません');
+
+    await user.type(within(prompt).getByLabelText('マスターパスワード'), 'wrong-pass');
+    await user.click(within(prompt).getByTestId('password-prompt-submit'));
+    await waitFor(() => {
+      expect(screen.getByTestId('password-prompt-error').textContent).toBe('パスワードが違います');
+    });
+    expect(store.getSnapshot().vault!.nodes['tr-4']).toBeDefined();
+
+    await user.type(within(prompt).getByLabelText('マスターパスワード'), 'password1234');
+    await user.click(within(prompt).getByTestId('password-prompt-submit'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('password-prompt-dialog')).toBeNull();
+    });
+    expect(store.getSnapshot().vault!.nodes['tr-4']).toBeUndefined();
+    expect(store.getSnapshot().vault!.nodes['tr-5']).toBeUndefined();
+    expect(store.browse.getState().edit.undo).toBeNull();
+
+    disconnect();
+  });
+
+  test('8.4 PasswordPromptDialog のスピナー・二重確定防止・入力クリアと verifyVaultPassword の実照合', async () => {
+    // 1. 実照合（低反復回数）
+    const vault = createEmptyVault({ now: 1000 });
+    const blob = await createVaultBlob('correct-pass-99', vault, 1000);
+    expect(await verifyVaultPassword(blob, 'correct-pass-99')).toBe(true);
+    expect(await verifyVaultPassword(blob, 'wrong-pass-00')).toBe(false);
+
+    // 2. コンポーネントテスト（フェイク照合関数でスピナーと二重確定防止を検証）
+    const browse = createBrowseStore();
+    let resolveVerify!: (ok: boolean) => void;
+    const verify = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveVerify = resolve;
+        }),
+    );
+    const onConfirm = vi.fn();
+    const onCancel = vi.fn();
+
+    render(
+      <PasswordPromptDialog
+        browse={browse}
+        title="完全削除"
+        targetDescription="『admin』を完全に削除します"
+        warningMessage="この操作は元に戻せません"
+        confirmLabel="完全削除"
+        verifyPassword={verify}
+        onConfirm={onConfirm}
+        onCancel={onCancel}
+      />,
+    );
+
+    const input = screen.getByLabelText('マスターパスワード') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'secret-pass' } });
+    const submitBtn = screen.getByTestId('password-prompt-submit') as HTMLButtonElement;
+
+    fireEvent.click(submitBtn);
+    expect(screen.getByTestId('password-prompt-spinner')).toBeTruthy();
+    expect(submitBtn.disabled).toBe(true);
+    // 二重確定されない
+    fireEvent.click(submitBtn);
+    expect(verify).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveVerify(false);
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('password-prompt-error').textContent).toBe('パスワードが違います');
+    });
+    // 判定後に入力値が消える
+    expect(input.value).toBe('');
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  test('9.2 元に戻すの実行（トースト・トースト消失後の Ctrl/Cmd+Z・1回だけ・ゴミ箱削除の復元・入力欄と編集モードOFFでの無視）', async () => {
+    const { vault, ids } = createSmallVault();
+    const { store, setupUser, disconnect } = await createUnlockedHarness(vault);
+    const user = setupUser();
+    render(<Panel store={store} />);
+
+    // ゴミ箱への削除 → トーストの「元に戻す」で戻る
+    await user.click(screen.getByTestId(`row-menu-button-${ids.personal}`));
+    await user.click(screen.getByRole('menuitem', { name: '削除' }));
+    await user.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', { name: 'ゴミ箱に移動' }),
+    );
+    await waitFor(() => expect(screen.queryByTestId(`entry-row-${ids.personal}`)).toBeNull());
+    await user.click(screen.getByRole('button', { name: '元に戻す' }));
+    await waitFor(() => expect(screen.getByTestId(`entry-row-${ids.personal}`)).toBeTruthy());
+    expect(screen.getByTestId('toast').textContent).toBe('元に戻しました');
+
+    // フォルダ解除 → トーストを手動で消した後、編集モード OFF の Ctrl+Z は無視
+    await user.click(screen.getByTestId(`row-menu-button-${ids.serviceA}`));
+    await user.click(screen.getByRole('menuitem', { name: 'フォルダを解除' }));
+    await waitFor(() => expect(store.getSnapshot().vault!.nodes[ids.serviceA]).toBeUndefined());
+    act(() => {
+      store.browse.getState().dismissToast();
+    });
+
+    // 編集モード OFF では Ctrl+Z で戻らない
+    fireEvent.keyDown(document, { key: 'z', ctrlKey: true });
+    expect(store.getSnapshot().vault!.nodes[ids.serviceA]).toBeUndefined();
+
+    // 編集モード ON でも、入力欄（名前変更中）では Ctrl+Z でボールトは戻らない
+    await user.click(screen.getByRole('button', { name: '編集モード' }));
+    await user.click(screen.getByTestId(`row-menu-button-${ids.personal}`));
+    await user.click(screen.getByRole('menuitem', { name: '名前を変更' }));
+    const renameInput = screen.getByTestId('rename-input');
+    fireEvent.keyDown(renameInput, { key: 'z', ctrlKey: true });
+    expect(store.getSnapshot().vault!.nodes[ids.serviceA]).toBeUndefined();
+    await user.keyboard('{Escape}');
+
+    // Shift+Ctrl+Z は無視
+    fireEvent.keyDown(document, { key: 'z', ctrlKey: true, shiftKey: true });
+    expect(store.getSnapshot().vault!.nodes[ids.serviceA]).toBeUndefined();
+
+    // 編集モード ON・入力欄外での Ctrl+Z（非 macOS の jsdom 環境）で戻る
+    fireEvent.keyDown(document, { key: 'z', ctrlKey: true });
+    await waitFor(() => {
+      expect(store.getSnapshot().vault!.nodes[ids.serviceA]).toBeDefined();
+      const svc = store.getSnapshot().vault!.nodes[ids.serviceA] as FolderNode;
+      expect(svc.children).toEqual([ids.prod, ids.stg]);
+    });
+
+    // 2回目の Ctrl+Z は何もしない
+    const revAfterUndo = store.getSnapshot().rev;
+    fireEvent.keyDown(document, { key: 'z', ctrlKey: true });
+    expect(store.getSnapshot().rev).toBe(revAfterUndo);
+
+    disconnect();
+  });
+});

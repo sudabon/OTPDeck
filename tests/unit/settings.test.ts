@@ -1,0 +1,56 @@
+import { expect, test } from 'vitest';
+import {
+  DEFAULT_SETTINGS,
+  getSettings,
+  sanitizeSettings,
+  updateSettings,
+} from '../../src/storage/settings';
+import { fakeStorage } from './fakeStorage';
+
+const valid = {
+  autoLockMinutes: 1,
+  lockOnScreenLock: false,
+  clipboardClearSeconds: 30,
+  showNextCodeWithinSeconds: 0,
+  levelLabels: ['A', 'B', 'C'],
+};
+
+test.each([undefined, null, true, 'bad', 1, [], {}])('設定がない場合の既定値 %j', (raw) => {
+  expect(sanitizeSettings(raw)).toEqual({
+    autoLockMinutes: 15,
+    lockOnScreenLock: true,
+    clipboardClearSeconds: 0,
+    showNextCodeWithinSeconds: 5,
+    levelLabels: ['サービス', '環境', 'ロール'],
+  });
+});
+
+test.each([
+  ['autoLockMinutes', 0],
+  ['autoLockMinutes', 1.5],
+  ['autoLockMinutes', '15'],
+  ['lockOnScreenLock', 0],
+  ['clipboardClearSeconds', -1],
+  ['clipboardClearSeconds', '30'],
+  ['showNextCodeWithinSeconds', -1],
+  ['showNextCodeWithinSeconds', 1.2],
+  ['levelLabels', ['A', 'B']],
+  ['levelLabels', ['A', '', 'C']],
+  ['levelLabels', ['A', 'B', 0]],
+] as const)('不正な項目だけ既定値に戻す %s %j', (key, value) => {
+  expect(sanitizeSettings({ ...valid, [key]: value })).toEqual({
+    ...valid,
+    [key]: DEFAULT_SETTINGS[key],
+  });
+});
+
+test('読み直して部分更新し、設定以外の値を保存しない', async () => {
+  const local = fakeStorage();
+  expect(await getSettings(local)).toEqual(DEFAULT_SETTINGS);
+  await local.set({ settings: { ...valid, unknown: 'extra' } });
+  expect(await getSettings(local)).toEqual(valid);
+  await updateSettings({ autoLockMinutes: 10 }, local);
+  const expected = { ...valid, autoLockMinutes: 10 };
+  expect(await getSettings(local)).toEqual(expected);
+  expect(local.values).toEqual({ settings: expected });
+});

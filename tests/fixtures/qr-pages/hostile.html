@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="ja">
+  <meta charset="utf-8" />
+  <title>スタイルの強いページ</title>
+  <style>
+    /* すべての要素の色・フォント・カーソル・重なり順を強制的に上書きする */
+    * {
+      color: #c00 !important;
+      font: 700 22px/1.2 serif !important;
+      cursor: pointer !important;
+      z-index: 1 !important;
+      box-sizing: content-box !important;
+    }
+    html > div {
+      display: none !important;
+      visibility: hidden !important;
+      opacity: 0 !important;
+      transform: scale(0.5) !important;
+      position: static !important;
+    }
+    div,
+    span {
+      background: yellow !important;
+      border: 5px dotted blue !important;
+    }
+  </style>
+  <body style="margin: 0; background: #fff; height: 100vh">
+    <p style="position: absolute; left: 20px; top: 20px; margin: 0">
+      <a id="link" href="/qr-pages/white-200.html">このリンクは開かれてはいけない</a>
+    </p>
+    <p id="text" style="position: absolute; left: 20px; top: 360px; margin: 0">
+      選択されてはいけない文字列です
+    </p>
+    <img
+      id="qr"
+      src="/qr.png"
+      alt="QR"
+      style="
+        position: absolute;
+        left: 100px;
+        top: 100px;
+        width: 200px;
+        height: 200px;
+        image-rendering: pixelated;
+      "
+    />
+    <!-- 最大の重なり順を持つ固定配置の要素（クリックを記録する） -->
+    <section
+      id="cover"
+      style="
+        position: fixed !important;
+        inset: 0 !important;
+        z-index: 2147483647 !important;
+        background: transparent !important;
+      "
+      onclick="window.coverClicked = true"
+    ></section>
+  </body>
+</html>

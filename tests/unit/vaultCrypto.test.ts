@@ -1,0 +1,137 @@
+import { expect, test } from 'vitest';
+import { addEntry, createEmptyVault, createFolder } from '../../src/core/tree';
+import { ROOT_ID } from '../../src/core/types';
+import { toBase64, fromBase64 } from '../../src/crypto/base64';
+import { deriveKek } from '../../src/crypto/kdf';
+import {
+  CorruptedVaultError,
+  UnsupportedFormatError,
+  WrongPasswordError,
+  createVaultBlob,
+  decryptVaultData,
+  encryptVaultData,
+  rewrapDek,
+  unlockVaultBlob,
+} from '../../src/crypto/vaultCrypto';
+
+const password = 'test-vault-passphrase';
+const vault = createEmptyVault();
+const create = () => createVaultBlob(password, vault, 1000);
+
+test('保存形式とロック解除、ボールトごとの乱数', async () => {
+  const blob = await create();
+  expect(Object.keys(blob).sort()).toEqual([
+    'data',
+    'format',
+    'kdf',
+    'rev',
+    'updatedAt',
+    'version',
+    'wrappedKey',
+  ]);
+  expect(blob).toMatchObject({
+    format: 'totp-tree-vault',
+    version: 1,
+    rev: 1,
+    updatedAt: expect.any(Number),
+    kdf: { name: 'PBKDF2', hash: 'SHA-256', iterations: 1000 },
+  });
+  expect(fromBase64(blob.kdf.salt)).toHaveLength(16);
+  for (const item of [blob.wrappedKey, blob.data]) expect(fromBase64(item.iv)).toHaveLength(12);
+  const result = await unlockVaultBlob(blob, password);
+  expect(result.vault).toEqual(vault);
+  expect(result.dek.extractable).toBe(false);
+  expect(result.rawDek).toHaveLength(32);
+  const other = await create();
+  expect(other.kdf.salt).not.toBe(blob.kdf.salt);
+  expect((await unlockVaultBlob(other, password)).rawDek).not.toEqual(result.rawDek);
+});
+
+test('誤ったパスワードと未対応の形式を拒否する', async () => {
+  const blob = await create();
+  await expect(unlockVaultBlob(blob, 'wrong')).rejects.toBeInstanceOf(WrongPasswordError);
+  for (const change of [{ version: 2 }, { format: 'unknown' }]) {
+    await expect(unlockVaultBlob(Object.assign({}, blob, change), password)).rejects.toBeInstanceOf(
+      UnsupportedFormatError,
+    );
+  }
+});
+
+test.each(['ct', 'iv'] as const)('data と wrappedKey の %s の改ざんを検出する', async (field) => {
+  for (const part of ['data', 'wrappedKey'] as const) {
+    const blob = await create();
+    const bytes = fromBase64(blob[part][field]);
+    bytes[0] = bytes[0]! ^ 1;
+    blob[part][field] = toBase64(bytes);
+    await expect(unlockVaultBlob(blob, password)).rejects.toBeInstanceOf(
+      part === 'data' ? CorruptedVaultError : WrongPasswordError,
+    );
+  }
+});
+
+test('同じ鍵と平文でも IV と暗号文が変わる', async () => {
+  const blob = await create();
+  const { dek } = await unlockVaultBlob(blob, password);
+  const data = await encryptVaultData(vault, dek);
+  expect(data.iv).not.toBe(blob.data.iv);
+  expect(data.ct).not.toBe(blob.data.ct);
+  expect(await decryptVaultData(data, dek)).toEqual(vault);
+});
+
+test('同じ KEK でも data 用の追加認証データでは wrappedKey を復号できない', async () => {
+  const blob = await create();
+  const key = await deriveKek(password, fromBase64(blob.kdf.salt), 1000);
+  const iv = fromBase64(blob.wrappedKey.iv);
+  const ct = fromBase64(blob.wrappedKey.ct);
+  const decrypt = (aad: string) =>
+    crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(aad) },
+      key,
+      ct,
+    );
+  expect((await decrypt('totp-tree:v1:key')).byteLength).toBe(32);
+  await expect(decrypt('totp-tree:v1:data')).rejects.toThrow();
+});
+
+test('包み直しで data と DEK を保ち、旧パスワードを無効にする', async () => {
+  const blob = await create();
+  const before = await unlockVaultBlob(blob, password);
+  const next = { ...blob, ...(await rewrapDek(blob, password, 'next password', 1000)) };
+  expect(next.data).toEqual(blob.data);
+  expect(next.kdf.salt).not.toBe(blob.kdf.salt);
+  expect(next.wrappedKey.iv).not.toBe(blob.wrappedKey.iv);
+  await expect(unlockVaultBlob(next, password)).rejects.toBeInstanceOf(WrongPasswordError);
+  expect((await unlockVaultBlob(next, 'next password')).rawDek).toEqual(before.rawDek);
+});
+
+test('保存内容にパスワード、鍵、ツリーの平文が残らない', async () => {
+  const folder = createFolder(vault, ROOT_ID, '日本語のフォルダ', undefined, undefined, {
+    genId: () => 'folder-id',
+  });
+  if (!folder.ok) throw new Error();
+  const entry = addEntry(folder.value, 'folder-id', {
+    name: 'private-entry',
+    issuer: 'test-issuer',
+    account: 'test-account',
+    note: 'private-note',
+    otp: { secret: 'JBSWY3DPEHPK3PXP', algorithm: 'SHA1', digits: 6, period: 30 },
+  });
+  if (!entry.ok) throw new Error();
+  const blob = await createVaultBlob(password, entry.value, 1000);
+  const { rawDek, vault: restored } = await unlockVaultBlob(blob, password);
+  expect(restored).toEqual(entry.value);
+  const dump = JSON.stringify(blob);
+  for (const value of [
+    '日本語のフォルダ',
+    'folder-id',
+    'private-entry',
+    'test-issuer',
+    'test-account',
+    'private-note',
+    'JBSWY3DPEHPK3PXP',
+    password,
+    toBase64(rawDek),
+  ]) {
+    expect(dump).not.toContain(value);
+  }
+});

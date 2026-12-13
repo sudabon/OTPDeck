@@ -1,0 +1,295 @@
+import {
+  broadcast,
+  isFromExtensionPage,
+  isFromSidePanel,
+  type Msg,
+  type QrCaptureFailure,
+} from '../messaging/types';
+import { withWebLock, type StorageArea, type WithLock } from '../storage/adapter';
+import {
+  QR_CAPTURE_LOCK,
+  clearQrCapture,
+  getQrCapture,
+  setQrCapture,
+  type QrCaptureRoute,
+  type QrCaptureState,
+} from '../storage/qrCapture';
+
+export const QR_MENU_ID = 'qr-capture';
+export const QR_MENU_TITLE = 'この画面のQRコードを読み取る';
+export const QR_COMMAND = 'start-qr-capture';
+export const QR_OVERLAY_FILE = '/content-scripts/qr-overlay.js';
+const ALL_URLS = '<all_urls>';
+
+type QrMsg = Extract<
+  Msg,
+  {
+    type:
+      | 'START_QR_CAPTURE'
+      | 'CANCEL_QR_CAPTURE'
+      | 'QR_REGION_SELECTED'
+      | 'QR_CAPTURE_CANCELLED'
+      | 'QR_CAPTURED'
+      | 'QR_CAPTURE_FAILED';
+  }
+>;
+
+export interface CaptureWorkerDeps {
+  session?: StorageArea;
+  withLock?: WithLock;
+  notify?: (msg: Msg) => Promise<void>;
+  now?: () => number;
+}
+
+interface Target {
+  tabId: number;
+  windowId: number;
+}
+
+interface QrCaptureBase extends Target {
+  route: QrCaptureRoute;
+  startedAt: number;
+}
+
+export function createQrCaptureWorker({
+  session = chrome.storage.session,
+  withLock = withWebLock,
+  notify = broadcast,
+  now = Date.now,
+}: CaptureWorkerDeps = {}) {
+  // 開始・確定・中止・離脱が同時に届いても、撮影状態の読み書きを1つずつ行う。
+  const locked = <T>(fn: () => Promise<T>) => withLock(QR_CAPTURE_LOCK, fn);
+
+  function sendToTab(tabId: number, msg: Msg) {
+    // ロックの中で待たない（応答しないタブで開始・確定・中止が止まらないようにする）。
+    // オーバーレイが既に無い（ページが閉じた・移動した）場合は届かなくてよい。
+    void chrome.tabs.sendMessage(tabId, msg).catch(() => {});
+  }
+
+  async function failureReason(route: QrCaptureRoute): Promise<QrCaptureFailure> {
+    if (route !== 'button') return 'restricted';
+    try {
+      return (await chrome.permissions.contains({ origins: [ALL_URLS] }))
+        ? 'restricted'
+        : 'permission';
+    } catch {
+      return 'restricted';
+    }
+  }
+
+  async function fail(base: QrCaptureBase, reason: QrCaptureFailure) {
+    await setQrCapture({ state: 'failed', reason, ...base, failedAt: now() }, session);
+    await notify({ type: 'QR_CAPTURE_FAILED', reason, windowId: base.windowId });
+  }
+
+  function startCapture(target: Target, route: QrCaptureRoute) {
+    return locked(async () => {
+      const previous = await getQrCapture(session);
+      if (previous?.state === 'waiting' && previous.tabId !== target.tabId) {
+        // 別のタブで始めたら、先のタブのオーバーレイを外し、先のウィンドウの待ちを終える。
+        sendToTab(previous.tabId, { type: 'CANCEL_QR_CAPTURE' });
+        if (previous.windowId !== target.windowId)
+          await notify({ type: 'QR_CAPTURE_CANCELLED', windowId: previous.windowId });
+      }
+      const base: QrCaptureBase = { ...target, route, startedAt: now() };
+      let documentId: string | undefined;
+      try {
+        const [injected] = await chrome.scripting.executeScript({
+          target: { tabId: target.tabId },
+          files: [QR_OVERLAY_FILE],
+        });
+        documentId = injected?.documentId;
+      } catch {
+        // 注入できない理由は URL の一覧ではなく、注入の失敗そのもので判定する（D7）。
+        await fail(base, await failureReason(route));
+        return;
+      }
+      // 注入できてから待ちにする（範囲選択できないページで待ちの表示を出さない）。
+      await setQrCapture(
+        { state: 'waiting', ...base, ...(documentId !== undefined && { documentId }) },
+        session,
+      );
+    });
+  }
+
+  /** ショートカットと右クリックメニュー: サイドパネルを開いてから範囲選択を始める。 */
+  function openPanelAndStart(tab: chrome.tabs.Tab | undefined, route: QrCaptureRoute) {
+    if (tab?.windowId === undefined) return;
+    // ユーザー操作として扱われるよう、await を挟まずに最初に開く（D2）。
+    chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {});
+    if (tab.id === undefined) return;
+    void startCapture({ tabId: tab.id, windowId: tab.windowId }, route);
+  }
+
+  /** 待ちを終えて、ページ側のオーバーレイとサイドパネルの表示を片付ける。 */
+  async function abandon(current: QrCaptureState) {
+    await clearQrCapture(session);
+    // 同じ文書のまま URL だけ変わった場合も、残ったオーバーレイを外す。
+    sendToTab(current.tabId, { type: 'CANCEL_QR_CAPTURE' });
+    await notify({ type: 'QR_CAPTURE_CANCELLED', windowId: current.windowId });
+  }
+
+  function onTabRemoved(tabId: number) {
+    return locked(async () => {
+      const current = await getQrCapture(session);
+      if (current?.state === 'waiting' && current.tabId === tabId) await abandon(current);
+    });
+  }
+
+  // オーバーレイを注入した文書がまだタブに残っているか。iframe の読み込みでもタブは
+  // 読み込み中になるので、タブの状態だけでなく文書そのものを確かめる。
+  async function isDocumentAlive(tabId: number, documentId: string | undefined) {
+    if (documentId === undefined) return false;
+    try {
+      await chrome.scripting.executeScript({
+        target: { tabId, documentIds: [documentId] },
+        func: () => true,
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function onTabLoading(tabId: number) {
+    const before = await getQrCapture(session);
+    if (before?.state !== 'waiting' || before.tabId !== tabId) return;
+    // 文書の確認はロックの外で行い、応答しないタブで他の処理を止めない。
+    if (await isDocumentAlive(tabId, before.documentId)) return;
+    await locked(async () => {
+      const current = await getQrCapture(session);
+      if (
+        current?.state === 'waiting' &&
+        current.tabId === tabId &&
+        current.startedAt === before.startedAt
+      )
+        await abandon(current);
+    });
+  }
+
+  async function onRegionSelected(
+    msg: Extract<Msg, { type: 'QR_REGION_SELECTED' }>,
+    sender: chrome.runtime.MessageSender,
+  ) {
+    const tab = sender.tab;
+    if (tab?.id === undefined || sender.frameId !== 0) return;
+    await locked(async () => {
+      const current = await getQrCapture(session);
+      if (current?.state !== 'waiting' || current.tabId !== tab.id) return;
+      const base: QrCaptureBase = {
+        tabId: current.tabId,
+        windowId: current.windowId,
+        route: current.route,
+        startedAt: current.startedAt,
+      };
+      // 撮影されるのはウィンドウで表示中のタブなので、送信元のタブが表示中でなければ撮らない。
+      if (!tab.active) {
+        await fail(base, 'capture_error');
+        return;
+      }
+      let imageDataUrl: string;
+      try {
+        imageDataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
+      } catch {
+        await fail(base, 'capture_error');
+        return;
+      }
+      await clearQrCapture(session);
+      // 画像はメッセージでだけ渡し、どこにも保存しない。受け手がいなければ捨てる。
+      // 参照はこの関数のローカル変数だけなので、送信が終われば残らない。
+      await notify({
+        type: 'QR_CAPTURED',
+        imageDataUrl,
+        rect: msg.rect,
+        viewport: msg.viewport,
+        source: {
+          origin: sender.origin,
+          ...(typeof tab.title === 'string' && { title: tab.title }),
+        },
+        windowId: current.windowId,
+      });
+    });
+  }
+
+  async function onStart(
+    msg: Extract<Msg, { type: 'START_QR_CAPTURE' }>,
+    sender: chrome.runtime.MessageSender,
+  ) {
+    if (!isFromSidePanel(sender)) return;
+    const [tab] = await chrome.tabs.query({ active: true, windowId: msg.windowId });
+    if (tab?.id === undefined) {
+      await notify({ type: 'QR_CAPTURE_FAILED', reason: 'restricted', windowId: msg.windowId });
+      return;
+    }
+    await startCapture({ tabId: tab.id, windowId: msg.windowId }, 'button');
+  }
+
+  function onCancelFromPanel(
+    msg: Extract<Msg, { type: 'CANCEL_QR_CAPTURE' }>,
+    sender: chrome.runtime.MessageSender,
+  ) {
+    if (!isFromSidePanel(sender)) return;
+    return locked(async () => {
+      const current = await getQrCapture(session);
+      // 別のウィンドウで進んでいる読み取りは止めない。
+      if (!current || current.windowId !== msg.windowId) return;
+      if (current.state === 'waiting') await abandon(current);
+      else await clearQrCapture(session);
+    });
+  }
+
+  /** background.ts の onMessage から、送信元が自拡張だと確かめた QR 系メッセージを受け取る。 */
+  function handleMessage(msg: QrMsg, sender: chrome.runtime.MessageSender) {
+    switch (msg.type) {
+      case 'START_QR_CAPTURE':
+        return onStart(msg, sender);
+      case 'CANCEL_QR_CAPTURE':
+        return onCancelFromPanel(msg, sender);
+      case 'QR_REGION_SELECTED':
+        return onRegionSelected(msg, sender);
+      case 'QR_CAPTURE_CANCELLED':
+        // ページ側（オーバーレイ）からの中止だけを、windowId を付けてサイドパネルへ中継する。
+        if (sender.tab?.id === undefined || sender.frameId !== 0 || isFromExtensionPage(sender))
+          return;
+        return onTabRemoved(sender.tab.id);
+      case 'QR_CAPTURED':
+      case 'QR_CAPTURE_FAILED':
+        // サービスワーカーが送る側なので受け取らない。
+        return;
+    }
+  }
+
+  /** リスナーをすべて同期的に登録する。サービスワーカーの起動直後に呼ぶ。 */
+  function register() {
+    chrome.runtime.onInstalled.addListener(() => {
+      chrome.contextMenus.removeAll(() => {
+        chrome.contextMenus.create({
+          id: QR_MENU_ID,
+          title: QR_MENU_TITLE,
+          contexts: ['page', 'image'],
+        });
+      });
+    });
+    chrome.commands.onCommand.addListener((command, tab) => {
+      if (command !== QR_COMMAND) return;
+      openPanelAndStart(tab, 'shortcut');
+    });
+    chrome.contextMenus.onClicked.addListener((info, tab) => {
+      if (info.menuItemId !== QR_MENU_ID) return;
+      openPanelAndStart(tab, 'menu');
+    });
+    chrome.tabs.onRemoved.addListener((tabId) => {
+      void onTabRemoved(tabId);
+    });
+    // 別のページへ移動したら待ちを終える。移動の開始時は元の文書がまだ残っているので、
+    // 読み込みの完了時にも確かめる。
+    chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+      if (changeInfo.status === 'loading' || changeInfo.status === 'complete')
+        void onTabLoading(tabId);
+    });
+  }
+
+  return { register, handleMessage, startCapture };
+}
+
+export type QrCaptureWorker = ReturnType<typeof createQrCaptureWorker>;

@@ -1,0 +1,106 @@
+import { expect, test } from 'vitest';
+import { createEmptyVault, createFolder, addEntry } from '../../src/core/tree';
+import { encryptBackup, decryptBackup } from '../../src/crypto/backupCrypto';
+import { deriveKek } from '../../src/crypto/kdf';
+import { fromBase64, toBase64 } from '../../src/crypto/base64';
+const secret = 'JBSWY3DPEHPK3PXP';
+const folder = createFolder(createEmptyVault(), 'root', 'folder-private', undefined, undefined, {
+  genId: () => 'f',
+});
+if (!folder.ok) throw Error();
+const r = addEntry(
+  folder.value,
+  'f',
+  {
+    issuer: 'issuer-private',
+    account: 'account-private',
+    name: 'entry-private',
+    otp: { secret, algorithm: 'SHA1', digits: 6, period: 30 },
+  },
+  undefined,
+  { genId: () => 'e' },
+);
+if (!r.ok) throw Error();
+const vault = r.value;
+const seal = (v = vault) => encryptBackup(v, 'password', { iterations: 1000 });
+const read = (obj: unknown, password = 'password') => decryptBackup(JSON.stringify(obj), password);
+test('毎回独立した暗号化、平文なし、往復', async () => {
+  const a = await seal(),
+    b = await seal();
+  expect(a).toMatchObject({
+    format: 'totp-tree-backup',
+    version: 1,
+    exportedAt: expect.any(Number),
+    kdf: { iterations: 1000 },
+  });
+  for (const s of [
+    'wrappedKey',
+    '"rev"',
+    secret,
+    'folder-private',
+    'entry-private',
+    'issuer-private',
+    'account-private',
+  ])
+    expect(JSON.stringify(a)).not.toContain(s);
+  expect(a.kdf.salt).not.toBe(b.kdf.salt);
+  expect(a.data.iv).not.toBe(b.data.iv);
+  expect(a.data.ct).not.toBe(b.data.ct);
+  expect(await read(a)).toEqual({ ok: true, value: vault });
+});
+test('誤パスワード、改ざん、異なる AAD', async () => {
+  const a = await seal();
+  const fail = { ok: false, error: 'DECRYPT_FAILED' };
+  expect(await read(a, 'wrong')).toEqual(fail);
+  a.data.ct = (a.data.ct.startsWith('A') ? 'B' : 'A') + a.data.ct.slice(1);
+  expect(await read(a)).toEqual(fail);
+  const key = await deriveKek('password', fromBase64(a.kdf.salt), 1000);
+  const enc = new TextEncoder();
+  a.data.ct = toBase64(
+    new Uint8Array(
+      await crypto.subtle.encrypt(
+        {
+          name: 'AES-GCM',
+          iv: fromBase64(a.data.iv),
+          additionalData: enc.encode('totp-tree:v1:data'),
+        },
+        key,
+        enc.encode(JSON.stringify(vault)),
+      ),
+    ),
+  );
+  expect(await read(a)).toEqual(fail);
+});
+test('形式検証', async () => {
+  const a = await seal(),
+    fail = { ok: false, error: 'NOT_BACKUP' };
+  expect(await decryptBackup('{', '')).toEqual(fail);
+  for (const patch of [
+    { version: 2 },
+    { format: 'totp-tree-vault' },
+    { data: { ...a.data, iv: '' } },
+    ...[{ iterations: 0 }, { iterations: 10000001 }, { salt: '' }].map((p) => ({
+      kdf: { ...a.kdf, ...p },
+    })),
+  ])
+    expect(await read({ ...a, ...patch })).toEqual(fail);
+});
+test('不正な復号内容', async () => {
+  for (const change of [
+    { schemaVersion: 2 },
+    { parentId: 'f' },
+    { secret: '!' },
+    { period: 0 },
+    { algorithm: 'SHA2' },
+    { digits: 5 },
+  ]) {
+    const v = structuredClone(vault);
+    const e = v.nodes.e!;
+    if (e.kind !== 'entry') throw Error();
+    Object.assign(
+      'schemaVersion' in change ? v : 'parentId' in change ? v.nodes.f! : e.otp,
+      change,
+    );
+    expect(await read(await seal(v))).toEqual({ ok: false, error: 'INVALID_CONTENT' });
+  }
+});

@@ -1,0 +1,189 @@
+import { afterEach, expect, test, vi } from 'vitest';
+import { createEmptyVault, createFolder } from '../../src/core/tree';
+import { ROOT_ID } from '../../src/core/types';
+import {
+  CorruptedVaultError,
+  createVaultBlob,
+  WrongPasswordError,
+} from '../../src/crypto/vaultCrypto';
+import { createPanelStore } from '../../src/ui/store';
+import { fakeLock, fakeStorage } from './fakeStorage';
+
+const password = 'test password';
+const origin = 'chrome-extension://self';
+function fixture() {
+  const messages = new Set<(msg: unknown, sender: chrome.runtime.MessageSender) => void>();
+  vi.stubGlobal('chrome', {
+    runtime: {
+      id: 'self',
+      getURL: (path: string) => origin + path,
+      onMessage: {
+        addListener: (fn: (msg: unknown, sender: chrome.runtime.MessageSender) => void) =>
+          messages.add(fn),
+        removeListener: (fn: (msg: unknown, sender: chrome.runtime.MessageSender) => void) =>
+          messages.delete(fn),
+      },
+    },
+  });
+  const local = fakeStorage();
+  const session = fakeStorage();
+  const withLock = fakeLock();
+  const notify = vi.fn(async () => {});
+  const panel = (iterations = 1000) =>
+    createPanelStore({ local, session, withLock, iterations, notify });
+  return { panel, local, session, messages, notify };
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+test('ロックで全参照を破棄し、すべての後処理を実行してから通知する', async () => {
+  const { panel } = fixture();
+  const store = panel();
+  await store.setup(password);
+  expect(store.getSnapshot().dek?.extractable).toBe(false);
+  const order: string[] = [];
+  store.onLock(() => {
+    order.push('one');
+    throw new Error();
+  });
+  store.onLock(() => {
+    order.push('two');
+  });
+  store.onLock(() => order.push('removed'))();
+  store.subscribe(() => order.push('render'));
+  store.lockLocal();
+  store.lockLocal();
+  expect(order).toEqual(['one', 'two', 'render']);
+  expect(store.getSnapshot()).toMatchObject({
+    status: 'locked',
+    vault: null,
+    rev: null,
+    dek: null,
+  });
+});
+
+test('初期化、競合時の案内、既存セッションでの起動、ロック、未対応版', async () => {
+  const { panel, local, session, notify } = fixture();
+  const a = panel();
+  expect(a.getSnapshot().status).toBe('loading');
+  await a.initialize();
+  expect(a.getSnapshot().status).toBe('setup');
+  await a.setup(password);
+  const b = panel();
+  await b.initialize();
+  expect(b.getSnapshot().status).toBe('unlocked');
+  expect(b.getSnapshot().vault).toEqual(a.getSnapshot().vault);
+  const c = panel();
+  await c.setup('other password');
+  expect(c.getSnapshot().notice).toContain('既に');
+  expect(c.getSnapshot().status).toBe('unlocked');
+  await a.lockNow();
+  expect(notify).toHaveBeenCalledWith({ type: 'VAULT_LOCKED' });
+  expect(Object.keys(session.values)).toEqual([]);
+  const d = panel();
+  await d.initialize();
+  expect(d.getSnapshot().status).toBe('locked');
+  local.values.vault = { version: 2, format: 'totp-tree-vault' };
+  await d.initialize();
+  expect(d.getSnapshot().status).toBe('unsupported');
+});
+
+test('誤パスワードと破損では DEK を保存しない', async () => {
+  const { panel, session, local } = fixture();
+  const a = panel();
+  const blob = await a.repo.createInitial(password);
+  await a.initialize();
+  await expect(a.unlock('bad')).rejects.toBeInstanceOf(WrongPasswordError);
+  local.values.vault = { ...blob, data: { ...blob.data, ct: 'AAAA' } };
+  await expect(a.unlock(password)).rejects.toBeInstanceOf(CorruptedVaultError);
+  expect(session.set).not.toHaveBeenCalled();
+  expect(a.getSnapshot().status).toBe('locked');
+});
+
+test('表示後に既定値まで引き上げる。失敗しても解除したまま次回に再試行する', async () => {
+  const { panel, local } = fixture();
+  const blob = await createVaultBlob(password, createEmptyVault(), 1000);
+  local.values.vault = blob;
+  const store = panel(2000);
+  local.set.mockRejectedValueOnce(new Error('quota'));
+  await store.unlock(password);
+  expect(store.getSnapshot().status).toBe('unlocked');
+  expect(local.set).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(local.set).toHaveBeenCalledTimes(1));
+  expect(store.getSnapshot().status).toBe('unlocked');
+  await store.lockNow();
+  await store.unlock(password);
+  await vi.waitFor(() =>
+    expect(local.values.vault).toMatchObject({
+      data: blob.data,
+      rev: 2,
+      kdf: { iterations: 2000 },
+    }),
+  );
+});
+
+test('2画面で作成、変更、DEK の削除と再設定に追従する', async () => {
+  const { panel } = fixture();
+  const a = panel();
+  const b = panel();
+  const disconnect = b.connect();
+  await b.initialize();
+  await a.setup(password);
+  await vi.waitFor(() => expect(b.getSnapshot().status).toBe('unlocked'));
+  await a.repo.mutate((v) => createFolder(v, ROOT_ID, 'folder'));
+  await vi.waitFor(() => expect(b.getSnapshot().vault).toEqual(a.getSnapshot().vault));
+  await a.lockNow();
+  expect(b.getSnapshot().status).toBe('locked');
+  await a.unlock(password);
+  await vi.waitFor(() => expect(b.getSnapshot().status).toBe('unlocked'));
+  disconnect();
+});
+
+test('送信元を検証し、自拡張のページからのロック通知のみ受理する', async () => {
+  const { panel, messages } = fixture();
+  const a = panel();
+  const disconnect = a.connect();
+  await a.setup(password);
+  const send = (id: string, url: string) => {
+    for (const fn of messages) fn({ type: 'VAULT_LOCKED' }, { id, url });
+  };
+  send('other', origin + '/sidepanel.html');
+  send('self', 'https://example.com/');
+  expect(a.getSnapshot().status).toBe('unlocked');
+  send('self', origin + '/background.js');
+  expect(a.getSnapshot().status).toBe('locked');
+  disconnect();
+  expect(messages.size).toBe(0);
+});
+
+test('起動時の読み込み中にロックが届いても loading に残らない', async () => {
+  const { panel, messages } = fixture();
+  const a = panel();
+  await a.setup(password);
+  const b = panel();
+  b.connect();
+  const starting = b.initialize();
+  await a.lockNow();
+  for (const fn of messages)
+    fn({ type: 'VAULT_LOCKED' }, { id: 'self', url: origin + '/background.js' });
+  await starting;
+  await vi.waitFor(() => expect(b.getSnapshot().status).toBe('locked'), { timeout: 200 });
+  expect(b.getSnapshot().dek).toBeNull();
+});
+
+test('セットアップの保存とロックが重なった場合は解除せず既存のボールトを残す', async () => {
+  const { panel, local, messages, session } = fixture();
+  const a = panel();
+  a.connect();
+  await a.initialize();
+  const write = local.set.getMockImplementation()!;
+  local.set.mockImplementationOnce(async (items) => {
+    await write(items);
+    for (const fn of messages)
+      fn({ type: 'VAULT_LOCKED' }, { id: 'self', url: origin + '/background.js' });
+  });
+  await a.setup(password);
+  expect(local.values.vault).toBeDefined();
+  expect(Object.keys(session.values)).toEqual([]);
+  expect(a.getSnapshot().status).toBe('locked');
+});

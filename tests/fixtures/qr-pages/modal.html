@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="ja">
+  <meta charset="utf-8" />
+  <title>モーダルのダイアログ内の QR</title>
+  <body style="margin: 0; background: #fff; height: 100vh">
+    <p style="margin: 20px">2要素認証の設定</p>
+    <dialog id="dlg" style="padding: 24px; border: 1px solid #ccc">
+      <p style="margin: 0 0 12px">認証アプリで読み取ってください</p>
+      <img
+        id="qr"
+        src="/qr.png"
+        alt="QR"
+        style="display: block; width: 200px; height: 200px; image-rendering: pixelated"
+      />
+    </dialog>
+    <script src="modal.js"></script>
+  </body>
+</html>

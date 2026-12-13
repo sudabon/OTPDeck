@@ -1,0 +1,1157 @@
+import { clearDownloads } from './download';
+import { createPrintJobs } from './printJobs';
+import type { PrintJobResponse } from '../messaging/types';
+import type { ExportLabel } from '../core/exportLabel';
+import { createStore } from 'zustand/vanilla';
+import type { BulkParseResult } from '../core/bulkImport';
+import { isOnTree, updateEntry } from '../core/tree';
+import {
+  ROOT_ID,
+  type EnvTag,
+  type EntryNode,
+  type NodeId,
+  type OtpParams,
+  type TreeNode,
+  type Vault,
+} from '../core/types';
+import { DEFAULT_KDF_ITERATIONS } from '../crypto/kdf';
+import {
+  CorruptedVaultError,
+  UnsupportedFormatError,
+  WrongPasswordError,
+  decryptVaultData,
+  importDek,
+  unlockVaultBlob,
+  verifyVaultPassword,
+} from '../crypto/vaultCrypto';
+import {
+  assertNever,
+  broadcast,
+  isFromExtensionPage,
+  isMsg,
+  isOwnSender,
+} from '../messaging/types';
+import { withWebLock, type StorageArea, type StorageListener } from '../storage/adapter';
+import { getDek, lockVault, saveSession } from '../storage/session';
+import {
+  DEFAULT_SETTINGS,
+  getSettings,
+  sanitizeSettings,
+  updateSettings,
+  type Settings,
+} from '../storage/settings';
+import {
+  AlreadyExistsError,
+  createVaultRepo,
+  VAULT_LOCK,
+  type VaultState,
+  type RepoOptions,
+} from '../storage/vaultRepo';
+import { createClockStore, type ClockStore } from './clock';
+import { createCodeCache, type CodeCache } from './codeCache';
+import type { EditKind } from './edit/messages';
+
+export const MAX_RECENT_ENTRIES = 5;
+export const LAST_USED_DEBOUNCE_MS = 5000;
+export const DEFAULT_TOAST_DURATION_MS = 2000;
+export const DEFAULT_HIGHLIGHT_DURATION_MS = 2000;
+export const QR_TOAST_DURATION_MS = 5000;
+
+export interface ImportRequest {
+  otp: OtpParams;
+  issuer?: string;
+  account?: string;
+  openedAt: NodeId;
+  source?: { origin: string; host: string };
+}
+
+export type ActiveImportScreen = 'none' | 'manual' | 'bulk';
+
+export type ToastTone = EnvTag | 'default' | 'error';
+
+export interface ToastAction {
+  label: string;
+  onAction: () => void;
+}
+
+export interface ToastState {
+  id: number;
+  message: string;
+  tone: ToastTone;
+  durationMs: number;
+  action?: ToastAction;
+}
+
+export interface ShowToastOptions {
+  message: string;
+  tone?: ToastTone;
+  durationMs?: number;
+  action?: ToastAction;
+}
+
+export interface OverlayEntry {
+  id: string;
+  onClose?: () => void;
+}
+
+export interface UndoSnapshot {
+  kind: EditKind;
+  before: Vault;
+  after: Vault;
+}
+
+export interface EditSlice {
+  editMode: boolean;
+  selection: Set<NodeId>;
+  anchorId: NodeId | null;
+  renaming: NodeId | null;
+  creatingFolder: boolean;
+  undo: UndoSnapshot | null;
+}
+
+export function createInitialEditSlice(): EditSlice {
+  return {
+    editMode: false,
+    selection: new Set<NodeId>(),
+    anchorId: null,
+    renaming: null,
+    creatingFolder: false,
+    undo: null,
+  };
+}
+
+export interface QrExportState {
+  mode: 'single' | 'sequence';
+  targets: string[];
+  index: number;
+  labelOverrides: Record<string, ExportLabel>;
+  envPrefix: boolean;
+  deadline: number;
+}
+export interface BrowseState {
+  qrExport: QrExportState | null;
+  backupOpen: boolean;
+  settingsPage: 'settings' | 'password' | null;
+
+  currentFolderId: NodeId;
+  folderTrail: NodeId[];
+  searchQuery: string;
+  recentSnapshot: NodeId[];
+  toast: ToastState | null;
+  overlayStack: OverlayEntry[];
+  pendingLastUsed: Map<NodeId, number>;
+  activeImportScreen: ActiveImportScreen;
+  manualOpenedAt: NodeId;
+  pendingImport: ImportRequest | null;
+  bulkImportResult: BulkParseResult | null;
+  highlightedId: NodeId | null;
+  trashOpen: boolean;
+  edit: EditSlice;
+  openFolder: (folderId: NodeId, vault?: Vault | null) => void;
+  goUp: (vault: Vault | null) => NodeId | null;
+  navigateTo: (folderId: NodeId, vault?: Vault | null) => void;
+  setSearchQuery: (query: string, vault?: Vault | null) => void;
+  refreshRecentSnapshot: (vault: Vault | null) => void;
+  reconcileVault: (vault: Vault | null) => void;
+  showToast: (options: ShowToastOptions) => number;
+  dismissToast: (id?: number) => void;
+  pushOverlay: (entry: OverlayEntry) => void;
+  removeOverlay: (id: string) => void;
+  closeTopOverlay: () => boolean;
+  recordLastUsed: (entryId: NodeId, timestamp: number) => void;
+  clearCommittedLastUsed: (flushed: ReadonlyMap<NodeId, number>) => void;
+  openManualImport: (openedAt?: NodeId) => void;
+  closeManualImport: () => void;
+  openBulkImport: (initialResult?: BulkParseResult | null) => void;
+  setBulkImportResult: (result: BulkParseResult | null) => void;
+  closeBulkImport: () => void;
+  startImport: (request: ImportRequest) => void;
+  clearPendingImport: () => void;
+  highlightEntry: (entryId: NodeId, durationMs?: number) => void;
+  clearHighlight: () => void;
+  openTrash: () => void;
+  closeTrash: () => void;
+  setEditMode: (enabled: boolean) => void;
+  toggleEditMode: () => void;
+  toggleSelect: (id: NodeId) => void;
+  selectRange: (targetId: NodeId, orderedIds: readonly NodeId[]) => void;
+  clearSelection: () => void;
+  startRenaming: (id: NodeId) => void;
+  stopRenaming: () => void;
+  startCreatingFolder: () => void;
+  stopCreatingFolder: () => void;
+  setUndo: (undo: UndoSnapshot | null) => void;
+  clearUndo: () => void;
+  resetEdit: () => void;
+  reset: () => void;
+}
+
+export function buildFolderTrail(vault: Vault | null | undefined, folderId: NodeId): NodeId[] {
+  if (!vault || folderId === ROOT_ID) return [ROOT_ID];
+  const ids: NodeId[] = [];
+  const seen = new Set<NodeId>();
+  let cur: TreeNode | undefined = vault.nodes[folderId];
+  while (cur) {
+    if (seen.has(cur.id)) break;
+    seen.add(cur.id);
+    ids.push(cur.id);
+    if (cur.id === ROOT_ID || cur.parentId === null) break;
+    cur = vault.nodes[cur.parentId];
+  }
+  ids.reverse();
+  if (ids[0] !== ROOT_ID) return [ROOT_ID];
+  return ids;
+}
+
+export function computeRecentIds(
+  vault: Vault | null | undefined,
+  pendingLastUsed: ReadonlyMap<NodeId, number>,
+): NodeId[] {
+  if (!vault) return [];
+  const items: Array<{ id: NodeId; lastUsedAt: number }> = [];
+  for (const node of Object.values(vault.nodes)) {
+    if (node.kind !== 'entry' || !isOnTree(vault, node.id)) continue;
+    const entry: EntryNode = node;
+    const pending = pendingLastUsed.get(entry.id);
+    const effective =
+      entry.lastUsedAt !== undefined && pending !== undefined
+        ? Math.max(entry.lastUsedAt, pending)
+        : (pending ?? entry.lastUsedAt);
+    if (effective !== undefined) {
+      items.push({ id: entry.id, lastUsedAt: effective });
+    }
+  }
+  items.sort((a, b) => b.lastUsedAt - a.lastUsedAt || a.id.localeCompare(b.id));
+  return items.slice(0, MAX_RECENT_ENTRIES).map((item) => item.id);
+}
+
+export function resolveNearestExistingFolder(
+  vault: Vault,
+  currentFolderId: NodeId,
+  folderTrail: readonly NodeId[],
+): NodeId {
+  if (currentFolderId === ROOT_ID) return ROOT_ID;
+  const current = vault.nodes[currentFolderId];
+  if (current && current.kind === 'folder' && isOnTree(vault, currentFolderId)) {
+    return currentFolderId;
+  }
+
+  if (current) {
+    const seen = new Set<NodeId>([current.id]);
+    let parentId: NodeId | null | undefined = current.parentId ?? current.deletedFrom;
+    while (parentId) {
+      if (seen.has(parentId)) break;
+      seen.add(parentId);
+      const candidate: TreeNode | undefined = vault.nodes[parentId];
+      if (candidate && candidate.kind === 'folder' && isOnTree(vault, parentId)) {
+        return parentId;
+      }
+      parentId = candidate?.parentId ?? candidate?.deletedFrom;
+    }
+  }
+
+  for (let i = folderTrail.length - 1; i >= 0; i--) {
+    const candidateId = folderTrail[i]!;
+    const candidate = vault.nodes[candidateId];
+    if (candidate && candidate.kind === 'folder' && isOnTree(vault, candidateId)) {
+      return candidateId;
+    }
+  }
+
+  return ROOT_ID;
+}
+
+export function createBrowseStore() {
+  let toastSeq = 0;
+  let highlightTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function cancelHighlightTimer() {
+    if (highlightTimer !== null) {
+      clearTimeout(highlightTimer);
+      highlightTimer = null;
+    }
+  }
+
+  return createStore<BrowseState>((set, get) => ({
+    currentFolderId: ROOT_ID,
+    folderTrail: [ROOT_ID],
+    searchQuery: '',
+    recentSnapshot: [],
+    toast: null,
+    overlayStack: [],
+    pendingLastUsed: new Map<NodeId, number>(),
+    activeImportScreen: 'none',
+    manualOpenedAt: ROOT_ID,
+    pendingImport: null,
+    bulkImportResult: null,
+    highlightedId: null,
+    qrExport: null,
+    backupOpen: false,
+    settingsPage: null,
+    trashOpen: false,
+    edit: createInitialEditSlice(),
+
+    openFolder(folderId, vault) {
+      const nextTrail = buildFolderTrail(vault, folderId);
+      set((state) => {
+        const folderChanged = folderId !== state.currentFolderId;
+        const nextEdit = folderChanged
+          ? {
+              ...state.edit,
+              selection: new Set<NodeId>(),
+              anchorId: null,
+              renaming: null,
+              creatingFolder: false,
+            }
+          : state.edit;
+        return {
+          currentFolderId: folderId,
+          folderTrail: nextTrail,
+          searchQuery: '',
+          recentSnapshot:
+            folderId === ROOT_ID && vault
+              ? computeRecentIds(vault, state.pendingLastUsed)
+              : state.recentSnapshot,
+          edit: nextEdit,
+        };
+      });
+    },
+
+    goUp(vault) {
+      const { currentFolderId, pendingLastUsed, edit } = get();
+      if (currentFolderId === ROOT_ID) return null;
+      const cur = vault?.nodes[currentFolderId];
+      const parentId = cur?.parentId ?? ROOT_ID;
+      const nextFolderId =
+        vault && isOnTree(vault, parentId) && vault.nodes[parentId]?.kind === 'folder'
+          ? parentId
+          : ROOT_ID;
+      const nextTrail = buildFolderTrail(vault, nextFolderId);
+      set({
+        currentFolderId: nextFolderId,
+        folderTrail: nextTrail,
+        searchQuery: '',
+        recentSnapshot:
+          nextFolderId === ROOT_ID && vault
+            ? computeRecentIds(vault, pendingLastUsed)
+            : get().recentSnapshot,
+        edit: {
+          ...edit,
+          selection: new Set<NodeId>(),
+          anchorId: null,
+          renaming: null,
+          creatingFolder: false,
+        },
+      });
+      return currentFolderId;
+    },
+
+    navigateTo(folderId, vault) {
+      const nextTrail = buildFolderTrail(vault, folderId);
+      set((state) => {
+        const folderChanged = folderId !== state.currentFolderId;
+        const nextEdit = folderChanged
+          ? {
+              ...state.edit,
+              selection: new Set<NodeId>(),
+              anchorId: null,
+              renaming: null,
+              creatingFolder: false,
+            }
+          : state.edit;
+        return {
+          currentFolderId: folderId,
+          folderTrail: nextTrail,
+          searchQuery: '',
+          recentSnapshot:
+            folderId === ROOT_ID && vault
+              ? computeRecentIds(vault, state.pendingLastUsed)
+              : state.recentSnapshot,
+          edit: nextEdit,
+        };
+      });
+    },
+
+    setSearchQuery(query, vault) {
+      set((state) => {
+        const wasSearching = state.searchQuery.trim().length > 0;
+        const isSearching = query.trim().length > 0;
+        const shouldRefreshRecent =
+          wasSearching && !isSearching && state.currentFolderId === ROOT_ID && Boolean(vault);
+        const shouldClearSelection =
+          query.length > 0 &&
+          (state.edit.selection.size > 0 ||
+            state.edit.anchorId !== null ||
+            state.edit.creatingFolder);
+        return {
+          searchQuery: query,
+          recentSnapshot: shouldRefreshRecent
+            ? computeRecentIds(vault, state.pendingLastUsed)
+            : state.recentSnapshot,
+          edit: shouldClearSelection
+            ? {
+                ...state.edit,
+                selection: new Set<NodeId>(),
+                anchorId: null,
+                creatingFolder: false,
+              }
+            : state.edit,
+        };
+      });
+    },
+
+    refreshRecentSnapshot(vault) {
+      set((state) => ({
+        recentSnapshot: computeRecentIds(vault, state.pendingLastUsed),
+      }));
+    },
+
+    reconcileVault(vault) {
+      if (!vault) return;
+      set((state) => {
+        const resolved = resolveNearestExistingFolder(
+          vault,
+          state.currentFolderId,
+          state.folderTrail,
+        );
+        const nextTrail = buildFolderTrail(vault, resolved);
+        const folderChanged = resolved !== state.currentFolderId;
+        const enteredHome = resolved === ROOT_ID && state.currentFolderId !== ROOT_ID;
+        const nextRecent = enteredHome
+          ? computeRecentIds(vault, state.pendingLastUsed)
+          : state.recentSnapshot.filter(
+              (id) => isOnTree(vault, id) && vault.nodes[id]?.kind === 'entry',
+            );
+
+        let nextEdit = state.edit;
+        if (folderChanged) {
+          const keepRenaming =
+            state.edit.renaming !== null && isOnTree(vault, state.edit.renaming)
+              ? state.edit.renaming
+              : null;
+          nextEdit = {
+            ...state.edit,
+            selection: new Set<NodeId>(),
+            anchorId: null,
+            renaming: keepRenaming,
+            creatingFolder: false,
+          };
+        } else {
+          let selectionChanged = false;
+          const nextSelection = new Set<NodeId>();
+          for (const id of state.edit.selection) {
+            if (isOnTree(vault, id) && vault.nodes[id]?.parentId === resolved) {
+              nextSelection.add(id);
+            } else {
+              selectionChanged = true;
+            }
+          }
+          const nextAnchor =
+            state.edit.anchorId !== null &&
+            isOnTree(vault, state.edit.anchorId) &&
+            vault.nodes[state.edit.anchorId]?.parentId === resolved
+              ? state.edit.anchorId
+              : null;
+          const nextRenaming =
+            state.edit.renaming !== null && isOnTree(vault, state.edit.renaming)
+              ? state.edit.renaming
+              : null;
+          if (
+            selectionChanged ||
+            nextAnchor !== state.edit.anchorId ||
+            nextRenaming !== state.edit.renaming
+          ) {
+            nextEdit = {
+              ...state.edit,
+              selection: selectionChanged ? nextSelection : state.edit.selection,
+              anchorId: nextAnchor,
+              renaming: nextRenaming,
+            };
+          }
+        }
+
+        return {
+          currentFolderId: resolved,
+          folderTrail: nextTrail,
+          recentSnapshot: nextRecent,
+          edit: nextEdit,
+        };
+      });
+    },
+
+    showToast(options) {
+      const id = ++toastSeq;
+      set({
+        toast: {
+          id,
+          message: options.message,
+          tone: options.tone ?? 'default',
+          durationMs: options.durationMs ?? DEFAULT_TOAST_DURATION_MS,
+          action: options.action,
+        },
+      });
+      return id;
+    },
+
+    dismissToast(id) {
+      set((state) => {
+        if (!state.toast) return state;
+        if (id !== undefined && state.toast.id !== id) return state;
+        return { toast: null };
+      });
+    },
+
+    pushOverlay(entry) {
+      set((state) => ({
+        overlayStack: [...state.overlayStack.filter((item) => item.id !== entry.id), entry],
+      }));
+    },
+
+    removeOverlay(id) {
+      set((state) => {
+        if (!state.overlayStack.some((item) => item.id === id)) return state;
+        return {
+          overlayStack: state.overlayStack.filter((item) => item.id !== id),
+        };
+      });
+    },
+
+    closeTopOverlay() {
+      const stack = get().overlayStack;
+      if (stack.length === 0) return false;
+      const top = stack[stack.length - 1]!;
+      set({ overlayStack: stack.slice(0, -1) });
+      top.onClose?.();
+      return true;
+    },
+
+    recordLastUsed(entryId, timestamp) {
+      set((state) => {
+        const next = new Map(state.pendingLastUsed);
+        const prev = next.get(entryId);
+        next.set(entryId, prev !== undefined ? Math.max(prev, timestamp) : timestamp);
+        return { pendingLastUsed: next };
+      });
+    },
+
+    clearCommittedLastUsed(flushed) {
+      set((state) => {
+        const next = new Map(state.pendingLastUsed);
+        let changed = false;
+        for (const [id, ts] of flushed) {
+          const current = next.get(id);
+          if (current !== undefined && current <= ts) {
+            next.delete(id);
+            changed = true;
+          }
+        }
+        return changed ? { pendingLastUsed: next } : state;
+      });
+    },
+
+    openManualImport(openedAt) {
+      set((state) => ({
+        activeImportScreen: 'manual',
+        manualOpenedAt: openedAt ?? state.currentFolderId,
+        bulkImportResult: null,
+      }));
+    },
+
+    closeManualImport() {
+      set((state) =>
+        state.activeImportScreen === 'manual' ? { activeImportScreen: 'none' } : state,
+      );
+    },
+
+    openBulkImport(initialResult = null) {
+      set({
+        activeImportScreen: 'bulk',
+        bulkImportResult: initialResult,
+      });
+    },
+
+    setBulkImportResult(result) {
+      set({ bulkImportResult: result });
+    },
+
+    closeBulkImport() {
+      set({
+        activeImportScreen: 'none',
+        bulkImportResult: null,
+      });
+    },
+
+    startImport(request) {
+      set({ pendingImport: request });
+    },
+
+    clearPendingImport() {
+      set({ pendingImport: null });
+    },
+
+    highlightEntry(entryId, durationMs = DEFAULT_HIGHLIGHT_DURATION_MS) {
+      cancelHighlightTimer();
+      set({ highlightedId: entryId });
+      highlightTimer = setTimeout(() => {
+        highlightTimer = null;
+        set((state) => (state.highlightedId === entryId ? { highlightedId: null } : state));
+      }, durationMs);
+    },
+
+    clearHighlight() {
+      cancelHighlightTimer();
+      set({ highlightedId: null });
+    },
+
+    openTrash() {
+      set({ trashOpen: true });
+    },
+
+    closeTrash() {
+      set({ trashOpen: false });
+    },
+
+    setEditMode(enabled) {
+      set((state) => {
+        if (state.edit.editMode === enabled) return state;
+        return {
+          edit: {
+            ...state.edit,
+            editMode: enabled,
+            selection: enabled ? state.edit.selection : new Set<NodeId>(),
+            anchorId: enabled ? state.edit.anchorId : null,
+          },
+        };
+      });
+    },
+
+    toggleEditMode() {
+      const current = get().edit.editMode;
+      get().setEditMode(!current);
+    },
+
+    toggleSelect(id) {
+      set((state) => {
+        const next = new Set(state.edit.selection);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        return {
+          edit: {
+            ...state.edit,
+            selection: next,
+            anchorId: id,
+          },
+        };
+      });
+    },
+
+    selectRange(targetId, orderedIds) {
+      set((state) => {
+        const next = new Set(state.edit.selection);
+        const anchor = state.edit.anchorId;
+        const targetIdx = orderedIds.indexOf(targetId);
+        const anchorIdx = anchor !== null ? orderedIds.indexOf(anchor) : -1;
+        if (targetIdx === -1) return state;
+        if (anchorIdx === -1) {
+          next.add(targetId);
+          return {
+            edit: {
+              ...state.edit,
+              selection: next,
+              anchorId: targetId,
+            },
+          };
+        }
+        const from = Math.min(anchorIdx, targetIdx);
+        const to = Math.max(anchorIdx, targetIdx);
+        for (let i = from; i <= to; i++) {
+          next.add(orderedIds[i]!);
+        }
+        return {
+          edit: {
+            ...state.edit,
+            selection: next,
+          },
+        };
+      });
+    },
+
+    clearSelection() {
+      set((state) => {
+        if (state.edit.selection.size === 0 && state.edit.anchorId === null) return state;
+        return {
+          edit: {
+            ...state.edit,
+            selection: new Set<NodeId>(),
+            anchorId: null,
+          },
+        };
+      });
+    },
+
+    startRenaming(id) {
+      set((state) => ({
+        edit: {
+          ...state.edit,
+          renaming: id,
+          creatingFolder: false,
+        },
+      }));
+    },
+
+    stopRenaming() {
+      set((state) => {
+        if (state.edit.renaming === null) return state;
+        return {
+          edit: {
+            ...state.edit,
+            renaming: null,
+          },
+        };
+      });
+    },
+
+    startCreatingFolder() {
+      set((state) => ({
+        edit: {
+          ...state.edit,
+          creatingFolder: true,
+          renaming: null,
+        },
+      }));
+    },
+
+    stopCreatingFolder() {
+      set((state) => {
+        if (!state.edit.creatingFolder) return state;
+        return {
+          edit: {
+            ...state.edit,
+            creatingFolder: false,
+          },
+        };
+      });
+    },
+
+    setUndo(undo) {
+      set((state) => ({
+        edit: {
+          ...state.edit,
+          undo,
+        },
+      }));
+    },
+
+    clearUndo() {
+      set((state) => {
+        if (state.edit.undo === null) return state;
+        return {
+          edit: {
+            ...state.edit,
+            undo: null,
+          },
+        };
+      });
+    },
+
+    resetEdit() {
+      set({ edit: createInitialEditSlice() });
+    },
+
+    reset() {
+      cancelHighlightTimer();
+      set({
+        currentFolderId: ROOT_ID,
+        folderTrail: [ROOT_ID],
+        searchQuery: '',
+        recentSnapshot: [],
+        toast: null,
+        overlayStack: [],
+        pendingLastUsed: new Map<NodeId, number>(),
+        activeImportScreen: 'none',
+        manualOpenedAt: ROOT_ID,
+        pendingImport: null,
+        bulkImportResult: null,
+        highlightedId: null,
+        qrExport: null,
+        backupOpen: false,
+        settingsPage: null,
+        trashOpen: false,
+        edit: createInitialEditSlice(),
+      });
+    },
+  }));
+}
+
+export type BrowseStore = ReturnType<typeof createBrowseStore>;
+
+interface PanelState extends VaultState {
+  status: 'loading' | 'setup' | 'locked' | 'unlocked' | 'unsupported';
+  notice: string | null;
+  settings: Settings;
+}
+
+interface Options extends RepoOptions {
+  session?: StorageArea;
+  notify?: typeof broadcast;
+  clock?: ClockStore;
+  codeCache?: CodeCache;
+  lastUsedDebounceMs?: number;
+}
+
+const cleared = { vault: null, dek: null, rev: null };
+const existing = 'ボールトは既に作成されています。';
+
+export function errorMessage(error: unknown) {
+  if (error instanceof WrongPasswordError) return 'パスワードが違います';
+  if (error instanceof CorruptedVaultError)
+    return 'ボールトが破損しています。バックアップから復元してください';
+  return '処理に失敗しました。もう一度お試しください。';
+}
+
+export function createPanelStore({
+  local = chrome.storage.local,
+  session = chrome.storage.session,
+  withLock = withWebLock,
+  iterations = DEFAULT_KDF_ITERATIONS,
+  notify = broadcast,
+  clock = createClockStore(),
+  codeCache = createCodeCache(),
+  lastUsedDebounceMs = LAST_USED_DEBOUNCE_MS,
+}: Options = {}) {
+  const browse = createBrowseStore();
+  const printJobs = createPrintJobs();
+  let state: PanelState = {
+    status: 'loading',
+    ...cleared,
+    notice: null,
+    settings: DEFAULT_SETTINGS,
+  };
+  const listeners = new Set<() => void>();
+  const cleanups = new Set<() => void>();
+  const unlockedHooks = new Set<() => void>();
+  let generation = 0;
+  let creating = false;
+  let lastUsedTimer: ReturnType<typeof setTimeout> | null = null;
+  let flushing: Promise<void> | null = null;
+
+  const getSnapshot = () => state;
+  function subscribe(fn: () => void) {
+    listeners.add(fn);
+    return () => listeners.delete(fn);
+  }
+  function publish(next: PanelState) {
+    state = next;
+    for (const listener of listeners) listener();
+  }
+  function update(vault: Vault, rev: number) {
+    browse.getState().reconcileVault(vault);
+    codeCache.syncWithVault(vault);
+    publish({ ...state, vault, rev });
+  }
+  const repo = createVaultRepo(getSnapshot, update, { local, withLock, iterations });
+
+  // 別ウィンドウの変更を取りこぼさないよう、読み出しから部分更新までを直列化する。
+  function saveSetting(change: (current: Settings) => Partial<Settings>) {
+    return withLock('totp-tree:settings', async () => {
+      const current = await getSettings(local);
+      await updateSettings(change(current), local);
+    });
+  }
+
+  function cancelLastUsedTimer() {
+    if (lastUsedTimer !== null) {
+      clearTimeout(lastUsedTimer);
+      lastUsedTimer = null;
+    }
+  }
+
+  async function flushLastUsed(): Promise<void> {
+    cancelLastUsedTimer();
+    if (flushing) {
+      await flushing;
+    }
+    const pending = new Map(browse.getState().pendingLastUsed);
+    if (pending.size === 0 || state.status !== 'unlocked') return;
+
+    const run = (async () => {
+      await repo.mutate((vault) => {
+        let next = vault;
+        let updatedAny = false;
+        for (const [entryId, timestamp] of pending) {
+          const current = next.nodes[entryId];
+          if (!current || current.kind !== 'entry') continue;
+          if (current.lastUsedAt !== undefined && current.lastUsedAt >= timestamp) continue;
+          const res = updateEntry(next, entryId, { lastUsedAt: timestamp });
+          if (res.ok) {
+            next = res.value;
+            updatedAny = true;
+          }
+          // NOT_FOUND 等（他ウィンドウで削除済み）は飛ばして残りを保存する。
+        }
+        return { ok: true, value: updatedAny ? next : vault };
+      });
+      browse.getState().clearCommittedLastUsed(pending);
+    })();
+
+    flushing = run;
+    try {
+      await run;
+    } finally {
+      if (flushing === run) flushing = null;
+    }
+  }
+
+  function recordLastUsed(entryId: NodeId, timestamp: number) {
+    browse.getState().recordLastUsed(entryId, timestamp);
+    cancelLastUsedTimer();
+    lastUsedTimer = setTimeout(() => {
+      lastUsedTimer = null;
+      void flushLastUsed().catch(() => {});
+    }, lastUsedDebounceMs);
+  }
+
+  function enterUnlocked(vault: Vault, rev: number, dek: CryptoKey, notice: string | null) {
+    cancelLastUsedTimer();
+    browse.getState().reset();
+    browse.getState().refreshRecentSnapshot(vault);
+    codeCache.syncWithVault(vault);
+    publish({ ...state, status: 'unlocked', vault, rev, dek, notice });
+    for (const hook of unlockedHooks) {
+      try {
+        hook();
+      } catch {
+        // 1件が失敗しても残りを実行する。
+      }
+    }
+  }
+
+  function onLock(fn: () => void) {
+    cleanups.add(fn);
+    return () => cleanups.delete(fn);
+  }
+
+  // D2 / D5: ロック時に編集状態（editMode・選択・undo）とトーストを確実に破棄する。
+  onLock(clearDownloads);
+  onLock(printJobs.clear);
+  onLock(() => {
+    browse.getState().resetEdit();
+    browse.getState().dismissToast();
+  });
+
+  async function verifyPassword(password: string): Promise<boolean> {
+    const blob = await repo.readBlob();
+    if (!blob) throw new CorruptedVaultError();
+    return verifyVaultPassword(blob, password);
+  }
+
+  // ロック解除（起動時の復元や他のパネルでの解除を含む）でブラウズ画面に入った直後に呼ぶ。
+  function onUnlocked(fn: () => void) {
+    unlockedHooks.add(fn);
+    return () => unlockedHooks.delete(fn);
+  }
+
+  function lockLocal() {
+    // 進行中の復号結果でロック状態が上書きされるのを防ぐ。
+    generation++;
+    cancelLastUsedTimer();
+    clock.getState().stop();
+    codeCache.clear();
+    browse.getState().reset();
+    if (state.status === 'loading') {
+      // 起動処理を無効にした場合も、ボールトの有無に応じた画面に進める。
+      void initialize();
+      return;
+    }
+    if (state.status !== 'unlocked') return;
+    state = { ...state, status: 'locked', ...cleared, notice: null };
+    for (const cleanup of cleanups) {
+      try {
+        cleanup();
+      } catch {
+        // 1件が失敗しても残りのキャッシュをすべて破棄する。
+      }
+    }
+    publish(state);
+  }
+
+  async function lockNow() {
+    try {
+      await flushLastUsed();
+    } catch {
+      // 保存に失敗しても手動ロックは止めない。
+    }
+    try {
+      await lockVault(session, notify, withLock);
+    } finally {
+      lockLocal();
+    }
+  }
+
+  function failed(error: unknown) {
+    if (state.status === 'unlocked') lockLocal();
+    if (error instanceof UnsupportedFormatError) {
+      publish({ ...state, status: 'unsupported', ...cleared, notice: null });
+    } else {
+      publish({ ...state, status: 'locked', ...cleared, notice: errorMessage(error) });
+    }
+  }
+
+  async function loadSettings() {
+    try {
+      const settings = await getSettings(local);
+      publish({ ...state, settings });
+    } catch {
+      // 読み取り失敗時は既定値を維持する。
+    }
+  }
+
+  // 起動・他のパネルの解除・新規作成時に保存済みの状態と同期する。
+  function initialize(notice: string | null = null) {
+    const start = generation;
+    void loadSettings();
+    return withLock(VAULT_LOCK, async () => {
+      if (start !== generation || state.status === 'unlocked') return;
+      const blob = await repo.readBlob();
+      if (start !== generation) return;
+      if (!blob) {
+        publish({ ...state, status: 'setup', ...cleared, notice });
+        return;
+      }
+      const raw = await getDek(session);
+      try {
+        if (start !== generation) return;
+        if (!raw) {
+          publish({ ...state, status: 'locked', ...cleared, notice });
+          return;
+        }
+        const dek = await importDek(raw);
+        const vault = await decryptVaultData(blob.data, dek);
+        if (start === generation) enterUnlocked(vault, blob.rev, dek, notice);
+      } finally {
+        raw?.fill(0);
+      }
+    }).catch((error) => {
+      if (start === generation) failed(error);
+    });
+  }
+
+  function unlock(password: string) {
+    const start = generation;
+    return withLock(VAULT_LOCK, async () => {
+      const blob = await repo.readBlob();
+      if (!blob) throw new CorruptedVaultError();
+      const { rawDek, dek, vault } = await unlockVaultBlob(blob, password);
+      try {
+        if (start !== generation) return;
+        await saveSession(rawDek, session, withLock, () => start === generation);
+      } finally {
+        rawDek.fill(0);
+      }
+      if (start !== generation) return;
+      enterUnlocked(vault, blob.rev, dek, null);
+      if (blob.kdf.iterations < iterations) {
+        // 画面更新を先に行い、失敗時は次回の解除で再試行する。
+        setTimeout(() => {
+          if (state.dek === dek) void repo.upgradeIterations(password).catch(() => {});
+        }, 0);
+      }
+    }).catch((error) => {
+      if (error instanceof UnsupportedFormatError) failed(error);
+      else throw error;
+    });
+  }
+
+  async function setup(password: string) {
+    const start = generation;
+    creating = true;
+    try {
+      await repo.createInitial(password);
+      if (start === generation) await unlock(password);
+      if (start !== generation) await initialize();
+    } catch (error) {
+      if (error instanceof AlreadyExistsError) await initialize(existing);
+      else throw error;
+    } finally {
+      creating = false;
+    }
+  }
+
+  function receive(
+    msg: unknown,
+    sender: chrome.runtime.MessageSender,
+    reply: (r: PrintJobResponse) => void,
+  ) {
+    if (!isOwnSender(sender) || !isMsg(msg)) return;
+    switch (msg.type) {
+      case 'VAULT_LOCKED':
+        if (isFromExtensionPage(sender)) lockLocal();
+        return;
+      case 'ACTIVITY':
+      case 'START_QR_CAPTURE':
+      case 'CANCEL_QR_CAPTURE':
+      case 'QR_REGION_SELECTED':
+      case 'QR_CAPTURE_CANCELLED':
+      case 'QR_CAPTURED':
+      case 'QR_CAPTURE_FAILED':
+        return;
+      case 'GET_PRINT_JOB':
+        if (state.status === 'unlocked') printJobs.receive(msg.jobId, sender, reply);
+        return;
+      default:
+        assertNever(msg);
+    }
+  }
+
+  function connect() {
+    const onSession: StorageListener = ({ dek }) => {
+      if (!dek) return;
+      if (dek.newValue === undefined) lockLocal();
+      else if (state.status === 'locked' || state.status === 'loading')
+        void initialize(state.notice === existing ? existing : null);
+    };
+    const onLocal: StorageListener = ({ vault, settings }) => {
+      if (settings) {
+        publish({ ...state, settings: sanitizeSettings(settings.newValue) });
+      }
+      if (vault && !creating && state.status === 'setup') void initialize(existing);
+    };
+    const unsubscribe = repo.subscribe(update, failed);
+    local.onChanged.addListener(onLocal);
+    session.onChanged.addListener(onSession);
+    chrome.runtime.onMessage.addListener(receive);
+    return () => {
+      unsubscribe();
+      local.onChanged.removeListener(onLocal);
+      session.onChanged.removeListener(onSession);
+      chrome.runtime.onMessage.removeListener(receive);
+    };
+  }
+
+  return {
+    getSnapshot,
+    subscribe,
+    connect,
+    initialize,
+    setup,
+    unlock,
+    verifyPassword,
+    getSettings: () => getSettings(local),
+    saveSetting,
+    printJobs,
+    iterations,
+    repo,
+    onLock,
+    onUnlocked,
+    lockLocal,
+    lockNow,
+    browse,
+    clock,
+    codeCache,
+    notify,
+    recordLastUsed,
+    flushLastUsed,
+  };
+}
+
+export type PanelStore = ReturnType<typeof createPanelStore>;

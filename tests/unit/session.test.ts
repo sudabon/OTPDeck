@@ -1,0 +1,72 @@
+import { expect, test, vi } from 'vitest';
+import {
+  getDek,
+  getLastActivityAt,
+  lockVault,
+  recordActivity,
+  saveSession,
+} from '../../src/storage/session';
+import { fakeLock, fakeStorage } from './fakeStorage';
+
+test('一括保存と操作時刻の更新。ロック中の操作は無視する', async () => {
+  const session = fakeStorage();
+  const lock = fakeLock();
+  expect(await getDek(session)).toBeNull();
+  expect(await getLastActivityAt(session)).toBeNull();
+  await recordActivity(session, lock);
+  expect(session.set).not.toHaveBeenCalled();
+  const raw = crypto.getRandomValues(new Uint8Array(32));
+  await saveSession(raw, session, lock);
+  expect(session.set).toHaveBeenCalledExactlyOnceWith({
+    dek: Buffer.from(raw).toString('base64'),
+    lastActivityAt: expect.any(Number),
+  });
+  expect(await getDek(session)).toEqual(raw);
+  session.values.lastActivityAt = 0;
+  await recordActivity(session, lock);
+  expect(await getLastActivityAt(session)).toBeGreaterThan(0);
+  expect(session.get).toHaveBeenLastCalledWith('lastActivityAt');
+});
+
+test('削除を待ってから通知し、操作と競合しても再ロックしてもセッションは空', async () => {
+  const session = fakeStorage();
+  const lock = fakeLock();
+  await saveSession(new Uint8Array(32), session, lock);
+  const remove = session.remove.getMockImplementation()!;
+  session.remove.mockImplementation(async (keys) => {
+    await Promise.resolve();
+    await remove(keys);
+  });
+  const notify = vi.fn(async () => {
+    expect(session.values).toEqual({});
+  });
+  await Promise.all([recordActivity(session, lock), lockVault(session, notify, lock)]);
+  await lockVault(session, notify, lock);
+  expect(session.remove).toHaveBeenCalledWith(['dek', 'lastActivityAt']);
+  expect(notify).toHaveBeenCalledTimes(2);
+  expect(notify).toHaveBeenCalledWith({ type: 'VAULT_LOCKED' });
+  expect(session.values).toEqual({});
+});
+
+test('セッションロック待ちの間に無効になった解除処理は鍵を戻さない', async () => {
+  const session = fakeStorage();
+  const lock = fakeLock();
+  let current = true;
+  const saving = saveSession(new Uint8Array(32), session, lock, () => current);
+  current = false;
+  await saving;
+  expect(session.set).not.toHaveBeenCalled();
+});
+
+test('自動ロックの判定前に届いた操作は判定に反映される', async () => {
+  const session = fakeStorage();
+  const lock = fakeLock();
+  const notify = vi.fn(async () => {});
+  session.values.lastActivityAt = 0;
+  await Promise.all([
+    recordActivity(session, lock),
+    lockVault(session, notify, lock, async () => (await getLastActivityAt(session)) === 0),
+  ]);
+  expect(session.remove).not.toHaveBeenCalled();
+  expect(notify).not.toHaveBeenCalled();
+});

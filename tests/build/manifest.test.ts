@@ -10,6 +10,14 @@ test('本番 manifest の権限、起動方法、CSP が仕様と一致する', 
   const manifest = JSON.parse(read('manifest.json'));
   expect(manifest).toMatchObject({
     name: 'TOTP Tree',
+    version: '1.0.0',
+    icons: {
+      16: 'icon/16.png',
+      32: 'icon/32.png',
+      48: 'icon/48.png',
+      96: 'icon/96.png',
+      128: 'icon/128.png',
+    },
     manifest_version: 3,
     minimum_chrome_version: '116',
     action: { default_title: 'TOTP Tree' },
@@ -42,9 +50,14 @@ test('本番 manifest の権限、起動方法、CSP が仕様と一致する', 
     'storage',
   ]);
   expect(manifest.optional_host_permissions).toEqual(['<all_urls>']);
+  expect(manifest.permissions).not.toContain('clipboardRead');
   expect(manifest).not.toHaveProperty('optional_permissions');
   expect(manifest).not.toHaveProperty('host_permissions');
   expect(manifest).not.toHaveProperty('content_scripts');
+  for (const size of [16, 32, 48, 96, 128]) {
+    const png = readFileSync(join(output, manifest.icons[size]));
+    expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([size, size]);
+  }
   expect(manifest.action).not.toHaveProperty('default_popup');
 });
 
@@ -58,6 +71,7 @@ function checkCss(css: string) {
 const files = readdirSync(output, { recursive: true, encoding: 'utf8' });
 test('サイドパネルの HTML が含まれる', () => {
   expect(files).toContain('sidepanel.html');
+  expect(files).toContain('offscreen.html');
 });
 
 for (const file of files) {

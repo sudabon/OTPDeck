@@ -1,0 +1,57 @@
+import { useEffect } from 'react';
+import { useStore } from 'zustand';
+import type { BrowseStore, ToastTone } from '../store';
+import styles from './Toast.module.css';
+
+export interface ToastProps {
+  browse: BrowseStore;
+}
+
+const TONE_CLASS: Record<ToastTone, string> = {
+  prod: styles.toneProd!,
+  stg: styles.toneStg!,
+  dev: styles.toneDev!,
+  other: styles.toneOther!,
+  error: styles.toneError!,
+  default: '',
+};
+
+export function Toast({ browse }: ToastProps) {
+  const toast = useStore(browse, (s) => s.toast);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => {
+      browse.getState().dismissToast(toast.id);
+    }, toast.durationMs);
+    return () => clearTimeout(timer);
+  }, [browse, toast]);
+
+  return (
+    <div className={styles.region} role="status" aria-live="polite" aria-atomic="true">
+      {toast && (
+        <div
+          className={
+            TONE_CLASS[toast.tone] ? `${styles.toast} ${TONE_CLASS[toast.tone]}` : styles.toast
+          }
+          data-testid="toast"
+          data-tone={toast.tone}
+        >
+          <span className={styles.message}>{toast.message}</span>
+          {toast.action && (
+            <button
+              type="button"
+              className={styles.actionButton}
+              onClick={() => {
+                toast.action?.onAction();
+                browse.getState().dismissToast(toast.id);
+              }}
+            >
+              {toast.action.label}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

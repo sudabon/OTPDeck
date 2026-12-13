@@ -7,21 +7,28 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
-node_modules/
-.pnpm-store/
-.output/
-stats.html
-stats-*.json
-.wxt/
-web-ext.config.ts
+# Node
+node_modules
+.pnpm-store
+.wxt
 
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
-.idea
+
+# MacOS
 .DS_Store
-*.suo
-*.ntvs*
-*.njsproj
-*.sln
-*.sw?
+
+# CodeingAgent
+.agents
+.claude
+
+# Chrome Extension
+.output
+
+# Playwright
+test-results
+playwright-report
+
+# UV
+.uv-cache

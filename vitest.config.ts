@@ -10,5 +10,34 @@ for (const plugin of plugins) {
 
 export default defineConfig({
   plugins,
-  test: { include: ['tests/unit/**/*.test.ts'] },
+  test: {
+    maxWorkers: '50%',
+    coverage: {
+      provider: 'v8',
+      include: ['src/core/**'],
+      reporter: ['text'],
+      thresholds: {
+        lines: 90,
+      },
+    },
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: 'core',
+          include: ['tests/unit/core/**/*.test.ts'],
+          environment: 'node',
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'unit',
+          setupFiles: ['tests/unit/dialogSetup.ts'],
+          include: ['tests/unit/**/*.test.{ts,tsx}'],
+          exclude: ['tests/unit/core/**/*.test.ts'],
+        },
+      },
+    ],
+  },
 });

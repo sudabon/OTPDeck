@@ -1,0 +1,195 @@
+import { assertInvariants } from '../core/tree';
+import type { Vault } from '../core/types';
+import { fromBase64, toBase64 } from './base64';
+import { DEFAULT_KDF_ITERATIONS, deriveKek } from './kdf';
+
+type Bytes = Uint8Array<ArrayBuffer>;
+interface Ciphertext {
+  iv: string;
+  ct: string;
+}
+
+export interface VaultBlob {
+  format: 'totp-tree-vault';
+  version: 1;
+  kdf: { name: 'PBKDF2'; hash: 'SHA-256'; iterations: number; salt: string };
+  wrappedKey: Ciphertext;
+  data: Ciphertext;
+  rev: number;
+  updatedAt: number;
+}
+
+export type Envelope = Pick<VaultBlob, 'kdf' | 'wrappedKey'>;
+
+export class WrongPasswordError extends Error {}
+export class CorruptedVaultError extends Error {}
+export class UnsupportedFormatError extends Error {}
+
+const encoder = new TextEncoder();
+const keyAAD = encoder.encode('totp-tree:v1:key');
+const dataAAD = encoder.encode('totp-tree:v1:data');
+
+export function assertVaultBlob(value: unknown): asserts value is VaultBlob {
+  const blob = value as Partial<VaultBlob> | null;
+  if (blob?.format !== 'totp-tree-vault' || blob.version !== 1) throw new UnsupportedFormatError();
+  const { kdf, rev, data, wrappedKey } = blob;
+  if (
+    !kdf ||
+    kdf.name !== 'PBKDF2' ||
+    kdf.hash !== 'SHA-256' ||
+    !Number.isSafeInteger(kdf.iterations) ||
+    kdf.iterations < 1 ||
+    kdf.iterations > 0xffffffff ||
+    typeof kdf.salt !== 'string' ||
+    typeof data?.ct !== 'string' ||
+    typeof data.iv !== 'string' ||
+    typeof wrappedKey?.ct !== 'string' ||
+    typeof wrappedKey.iv !== 'string' ||
+    rev === undefined ||
+    !Number.isSafeInteger(rev) ||
+    rev < 1 ||
+    !Number.isSafeInteger(blob.updatedAt)
+  ) {
+    throw new CorruptedVaultError();
+  }
+}
+
+function decode(value: string, length?: number): Bytes {
+  try {
+    const bytes = fromBase64(value);
+    if (length !== undefined && bytes.length !== length) throw new CorruptedVaultError();
+    return bytes;
+  } catch {
+    throw new CorruptedVaultError();
+  }
+}
+
+export function importDek(bytes: Bytes): Promise<CryptoKey> {
+  if (bytes.length !== 32) throw new CorruptedVaultError();
+  return crypto.subtle.importKey('raw', bytes, 'AES-GCM', false, ['encrypt', 'decrypt']);
+}
+
+async function seal(key: CryptoKey, bytes: Bytes, additionalData: Bytes): Promise<Ciphertext> {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData }, key, bytes);
+  return { iv: toBase64(iv), ct: toBase64(new Uint8Array(ct)) };
+}
+
+async function open(key: CryptoKey, data: Ciphertext, additionalData: Bytes): Promise<Bytes> {
+  const iv = decode(data.iv, 12);
+  const ct = decode(data.ct);
+  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv, additionalData }, key, ct);
+  return new Uint8Array(plain);
+}
+
+async function wrap(rawDek: Bytes, password: string, iterations: number): Promise<Envelope> {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const kek = await deriveKek(password, salt, iterations);
+  return {
+    kdf: { name: 'PBKDF2', hash: 'SHA-256', iterations, salt: toBase64(salt) },
+    wrappedKey: await seal(kek, rawDek, keyAAD),
+  };
+}
+
+async function unwrap(blob: VaultBlob, password: string): Promise<Bytes> {
+  assertVaultBlob(blob);
+  const kek = await deriveKek(password, decode(blob.kdf.salt, 16), blob.kdf.iterations);
+  try {
+    return await open(kek, blob.wrappedKey, keyAAD);
+  } catch (error) {
+    if (
+      (error instanceof DOMException && error.name === 'OperationError') ||
+      (typeof error === 'object' &&
+        error !== null &&
+        'name' in error &&
+        (error as { name?: unknown }).name === 'OperationError')
+    )
+      throw new WrongPasswordError();
+    throw new CorruptedVaultError();
+  }
+}
+
+export async function encryptVaultData(vault: Vault, dek: CryptoKey): Promise<Ciphertext> {
+  const bytes = encoder.encode(JSON.stringify(vault));
+  try {
+    return await seal(dek, bytes, dataAAD);
+  } finally {
+    bytes.fill(0);
+  }
+}
+
+export async function decryptVaultData(data: Ciphertext, dek: CryptoKey): Promise<Vault> {
+  let bytes: Bytes | undefined;
+  try {
+    bytes = await open(dek, data, dataAAD);
+    const vault: Vault = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    if (vault.schemaVersion !== 1) throw new CorruptedVaultError();
+    assertInvariants(vault);
+    return vault;
+  } catch {
+    // JSON やツリーの検証エラーに含まれ得る平文を伝播させない。
+    throw new CorruptedVaultError();
+  } finally {
+    bytes?.fill(0);
+  }
+}
+
+export async function createVaultBlob(
+  password: string,
+  vault: Vault,
+  iterations = DEFAULT_KDF_ITERATIONS,
+): Promise<VaultBlob> {
+  const rawDek = crypto.getRandomValues(new Uint8Array(32));
+  try {
+    const envelope = await wrap(rawDek, password, iterations);
+    const data = await encryptVaultData(vault, await importDek(rawDek));
+    return {
+      format: 'totp-tree-vault',
+      version: 1,
+      ...envelope,
+      data,
+      rev: 1,
+      updatedAt: Date.now(),
+    };
+  } finally {
+    rawDek.fill(0);
+  }
+}
+
+// 成功時の rawDek は呼び出し元が session 保存後にゼロで上書きする。
+export async function unlockVaultBlob(blob: VaultBlob, password: string) {
+  const rawDek = await unwrap(blob, password);
+  try {
+    const dek = await importDek(rawDek);
+    const vault = await decryptVaultData(blob.data, dek);
+    return { rawDek, dek, vault };
+  } catch (error) {
+    rawDek.fill(0);
+    throw error;
+  }
+}
+
+export async function rewrapDek(
+  blob: VaultBlob,
+  current: string,
+  next: string,
+  iterations = DEFAULT_KDF_ITERATIONS,
+): Promise<Envelope> {
+  const rawDek = await unwrap(blob, current);
+  try {
+    return await wrap(rawDek, next, iterations);
+  } finally {
+    rawDek.fill(0);
+  }
+}
+
+export async function verifyVaultPassword(blob: VaultBlob, password: string): Promise<boolean> {
+  try {
+    const rawDek = await unwrap(blob, password);
+    rawDek.fill(0);
+    return true;
+  } catch (error) {
+    if (error instanceof WrongPasswordError) return false;
+    throw error;
+  }
+}
