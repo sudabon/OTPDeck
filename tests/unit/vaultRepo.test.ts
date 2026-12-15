@@ -11,6 +11,7 @@ import {
   AlreadyExistsError,
   createVaultRepo,
   LockedError,
+  VAULT_LOCK,
   type VaultState,
 } from '../../src/storage/vaultRepo';
 import { fakeLock, fakeStorage } from './fakeStorage';
@@ -108,6 +109,23 @@ test('他のパネルの更新に追従し、自分の変更や購読解除後�
   expect(a.state.rev).toBe(3);
 });
 
+test('既定の Web Locks 経由で同時保存を直列化し、両方の変更が残る', async () => {
+  const { a, b, local } = await pair();
+  const request = vi.fn(fakeLock());
+  vi.stubGlobal('navigator', { locks: { request } });
+  try {
+    const left = createVaultRepo(() => a.state, a.update, { local });
+    const right = createVaultRepo(() => b.state, b.update, { local });
+    await Promise.all([left.mutate(folder('first')), right.mutate(folder('second'))]);
+    expect(request.mock.calls.map(([name]) => name)).toEqual([VAULT_LOCK, VAULT_LOCK]);
+    await a.open();
+    expect(a.state.rev).toBe(3);
+    expect(Object.keys(a.state.vault!.nodes)).toEqual([ROOT_ID, 'first', 'second']);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 test('同時保存で両方の変更が残る', async () => {
   const { a, b } = await pair();
   const before = Date.now();
@@ -153,6 +171,32 @@ test('保存失敗で rev も表示も進めない', async () => {
   await expect(a.mutate(folder('unsaved'))).rejects.toThrow('quota');
   expect(await a.readBlob()).toEqual(blob);
   expect(a.state).toEqual(before);
+  expect(a.update).not.toHaveBeenCalled();
+});
+
+test('ツリーの構造が正しくても不正な OTP は保存しない', async () => {
+  const { a, local, blob } = await pair();
+  local.set.mockClear();
+  await expect(
+    a.mutate((v) => {
+      const next = addEntry(
+        v,
+        ROOT_ID,
+        {
+          name: 'test',
+          otp: { secret: 'JBSWY3DPEHPK3PXP', algorithm: 'SHA1', digits: 6, period: 30 },
+        },
+        undefined,
+        { genId: () => 'entry' },
+      );
+      if (!next.ok || next.value.nodes.entry?.kind !== 'entry') throw Error();
+      next.value.nodes.entry.otp.period = 0;
+      assertInvariants(next.value);
+      return next;
+    }),
+  ).rejects.toThrow('Invalid vault mutation');
+  expect(local.set).not.toHaveBeenCalled();
+  expect(await a.readBlob()).toEqual(blob);
   expect(a.update).not.toHaveBeenCalled();
 });
 

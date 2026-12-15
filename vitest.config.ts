@@ -14,7 +14,10 @@ export default defineConfig({
     maxWorkers: '50%',
     coverage: {
       provider: 'v8',
-      include: ['src/core/**', 'src/crypto/**', 'src/storage/**', 'entrypoints/**/*.{ts,tsx}'],
+      include: [
+        'src/{core,crypto,storage,ui,qr,messaging,logging}/**/*.{ts,tsx}',
+        'entrypoints/**/*.{ts,tsx}',
+      ],
       reporter: ['text'],
       thresholds: {
         'src/core/**': { lines: 90 },

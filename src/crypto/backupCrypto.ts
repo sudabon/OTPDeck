@@ -1,7 +1,7 @@
 import { parseVault } from '../core/parseVault';
 import type { Result, Vault } from '../core/types';
 import { fromBase64, toBase64 } from './base64';
-import { deriveKek, DEFAULT_KDF_ITERATIONS } from './kdf';
+import { assertKdfIterations, deriveKek, DEFAULT_KDF_ITERATIONS } from './kdf';
 import type { VaultBlob } from './vaultCrypto';
 
 type Backup = Pick<VaultBlob, 'kdf' | 'data'> & {
@@ -17,6 +17,7 @@ export async function encryptBackup(
   password: string,
   { iterations = DEFAULT_KDF_ITERATIONS } = {},
 ): Promise<Backup> {
+  assertKdfIterations(iterations);
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const key = await deriveKek(password, salt, iterations);
@@ -39,9 +40,22 @@ export async function decryptBackup(
   text: string,
   password: string,
 ): Promise<Result<Vault, Failure>> {
+  const result = await readBackupForRestore(text, password);
+  // 既存の呼び出し元には従来のエラー分類を返す。
+  if (!result.ok && result.error === 'UNSUPPORTED_VERSION')
+    return { ok: false, error: 'NOT_BACKUP' };
+  return result;
+}
+
+export async function readBackupForRestore(
+  text: string,
+  password: string,
+): Promise<Result<Vault, Failure> | { ok: false; error: 'UNSUPPORTED_VERSION' }> {
   let failure: Failure = 'NOT_BACKUP';
   try {
     const b = JSON.parse(text) as Backup;
+    if (b.format === 'totp-tree-backup' && Number.isSafeInteger(b.version) && b.version > 1)
+      return { ok: false, error: 'UNSUPPORTED_VERSION' };
     const { kdf, data } = b;
     if (
       b.format !== 'totp-tree-backup' ||
@@ -49,12 +63,10 @@ export async function decryptBackup(
       !Number.isSafeInteger(b.exportedAt) ||
       kdf.name !== 'PBKDF2' ||
       kdf.hash !== 'SHA-256' ||
-      !Number.isInteger(kdf.iterations) ||
-      kdf.iterations < 1 ||
-      kdf.iterations > 10000000 ||
       typeof data.ct !== 'string'
     )
       return { ok: false, error: failure };
+    assertKdfIterations(kdf.iterations);
     const salt = fromBase64(kdf.salt),
       iv = fromBase64(data.iv);
     if (salt.length !== 16 || iv.length !== 12) return { ok: false, error: failure };

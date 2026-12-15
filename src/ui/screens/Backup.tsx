@@ -1,10 +1,10 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { localDate } from '../../core/exportLabel';
-import { mergeBackupAsFolder } from '../../core/restore';
+import { mergeBackupAsFolder, mergeBackupAtRoot, needsRootRestore } from '../../core/restore';
 import { isOnTree, countEntries } from '../../core/tree';
 import { ROOT_ID, type FolderNode, type Vault } from '../../core/types';
 import { buildUriList } from '../../core/uriList';
-import { decryptBackup, encryptBackup } from '../../crypto/backupCrypto';
+import { readBackupForRestore, encryptBackup } from '../../crypto/backupCrypto';
 import { logger } from '../../logging/logger';
 import { ConfirmDialog } from '../dialogs/ConfirmDialog';
 import { ExportFrame } from '../dialogs/ExportFrame';
@@ -14,6 +14,8 @@ import type { PanelStore } from '../store';
 
 const errors = {
   NOT_BACKUP: 'TOTP Tree のバックアップファイルではありません',
+  UNSUPPORTED_VERSION:
+    'このバックアップのバージョンには対応していません。拡張機能の更新を確認してください。',
   DECRYPT_FAILED: 'パスワードが違うか、ファイルが壊れています',
   INVALID_CONTENT: 'バックアップの内容を読み込めませんでした',
   DEPTH_EXCEEDED:
@@ -25,7 +27,16 @@ function counts(v: Vault) {
   const trash = nodes.filter((n) => !isOnTree(v, n.id)).length;
   return { entries, folders: nodes.length - entries, trash };
 }
-type Step = 'home' | 'encrypt' | 'restore' | 'warn' | 'confirm' | 'list' | 'backup' | 'replace';
+type Step =
+  | 'home'
+  | 'encrypt'
+  | 'restore'
+  | 'warn'
+  | 'confirm'
+  | 'confirmRoot'
+  | 'list'
+  | 'backup'
+  | 'replace';
 export function Backup({ store, vault }: { store: PanelStore; vault: Vault }) {
   const [step, setStep] = useState<Step>('home');
   const [file, setFile] = useState<File>();
@@ -98,7 +109,7 @@ export function Backup({ store, vault }: { store: PanelStore; vault: Vault }) {
       } else if (file) {
         const text = await file.text();
         if (!active.current) return;
-        const result = await decryptBackup(text, password);
+        const result = await readBackupForRestore(text, password);
         if (!active.current) return;
         if (!result.ok) {
           setError(errors[result.error]);
@@ -109,19 +120,17 @@ export function Backup({ store, vault }: { store: PanelStore; vault: Vault }) {
       }
     });
   }
-  function restore(backup: Vault, replace: boolean) {
+  function restore(backup: Vault, mode: 'replace' | 'folder' | 'root') {
     return run(async () => {
       const now = Date.now();
       const folderName = '復元 ' + localDate(new Date(now)).day;
-      const result = await store.repo.mutate<'DEPTH_EXCEEDED'>((current) =>
-        replace
-          ? { ok: true, value: backup }
-          : mergeBackupAsFolder(current, backup, {
-              folderName,
-              now,
-              newId: () => crypto.randomUUID(),
-            }),
-      );
+      const options = { now, newId: () => crypto.randomUUID() };
+      const result = await store.repo.mutate<'DEPTH_EXCEEDED'>((current) => {
+        if (mode === 'replace') return { ok: true, value: backup };
+        if (mode === 'root')
+          return { ok: true, value: mergeBackupAtRoot(current, backup, options) };
+        return mergeBackupAsFolder(current, backup, { ...options, folderName });
+      });
       if (!active.current) return;
       if (!result.ok) {
         setError(errors[result.error]);
@@ -130,11 +139,13 @@ export function Backup({ store, vault }: { store: PanelStore; vault: Vault }) {
       const root = result.value.nodes[ROOT_ID] as FolderNode;
       browse.reset();
       browse.refreshRecentSnapshot(result.value);
-      if (!replace) browse.openFolder(root.children.at(-1)!, result.value);
+      if (mode === 'folder') browse.openFolder(root.children.at(-1)!, result.value);
+      const destination = mode === 'root' ? 'ホーム直下' : '「' + folderName + '」';
       browse.showToast({
-        message: replace
-          ? 'バックアップから復元しました'
-          : countEntries(backup, ROOT_ID) + '件のエントリを「' + folderName + '」に追加しました',
+        message:
+          mode === 'replace'
+            ? 'バックアップから復元しました'
+            : countEntries(backup, ROOT_ID) + '件のエントリを' + destination + 'に追加しました',
       });
     });
   }
@@ -181,7 +192,7 @@ export function Backup({ store, vault }: { store: PanelStore; vault: Vault }) {
               バックアップ用パスワード
               <input
                 type="password"
-                autoComplete="new-password"
+                autoComplete={encrypt ? 'new-password' : 'current-password'}
                 value={password}
                 disabled={busy}
                 onChange={(e) => setPassword(e.target.value)}
@@ -217,7 +228,13 @@ export function Backup({ store, vault }: { store: PanelStore; vault: Vault }) {
               <button disabled={busy} onClick={() => setStep('confirm')}>
                 置き換え
               </button>
-              <button disabled={busy} onClick={() => void restore(data, false)}>
+              <button
+                disabled={busy}
+                onClick={() => {
+                  if (needsRootRestore(data)) setStep('confirmRoot');
+                  else void restore(data, 'folder');
+                }}
+              >
                 追加
               </button>
             </footer>
@@ -235,6 +252,20 @@ export function Backup({ store, vault }: { store: PanelStore; vault: Vault }) {
           confirmLabel="続ける"
           onCancel={() => setStep('home')}
           onConfirm={() => setStep('list')}
+        />
+      )}
+      {step === 'confirmRoot' && data && (
+        <ConfirmDialog
+          browse={store.browse}
+          overlayId="restore-root"
+          title="ホーム直下に追加しますか？"
+          message="このバックアップには3段目のフォルダがあります。階層を保つため、復元フォルダを作らずにホーム直下に追加します。同名の項目も上書きせず、別の項目として追加します。ゴミ箱の項目は追加しません。"
+          confirmLabel="ホーム直下に追加"
+          onCancel={() => setStep('restore')}
+          onConfirm={() => {
+            setStep('restore');
+            void restore(data, 'root');
+          }}
         />
       )}
       {step === 'confirm' && summary && (
@@ -269,7 +300,7 @@ export function Backup({ store, vault }: { store: PanelStore; vault: Vault }) {
               return;
             }
             setStep('restore');
-            if (data) return restore(data, true);
+            if (data) return restore(data, 'replace');
           }}
         />
       )}

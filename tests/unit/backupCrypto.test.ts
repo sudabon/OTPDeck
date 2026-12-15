@@ -105,9 +105,22 @@ test('不正な復号内容', async () => {
   }
 });
 
+test.each(['__proto__', 'constructor', 'toString'])(
+  'キーと id が一致しても予約名 %s を拒否する',
+  async (id) => {
+    const v = structuredClone(vault);
+    const parent = v.nodes.f!;
+    if (parent.kind !== 'folder') throw Error();
+    parent.children = [id];
+    v.nodes = { ...v.nodes, [id]: { ...v.nodes.e!, id } };
+    delete v.nodes.e;
+    expect(await read(await seal(v))).toEqual({ ok: false, error: 'INVALID_CONTENT' });
+  },
+);
+
 test('不正な形のノード（共通・フォルダ・エントリ）を含むバックアップを拒否する', async () => {
   const cases: Array<(v: typeof vault) => void> = [
-    // 共通フィールド不正（backupCrypto.ts:53）
+    // 共通フィールド不正
     (v) => {
       (v.nodes.e as unknown as Record<string, unknown>).id = '';
     },
@@ -132,7 +145,7 @@ test('不正な形のノード（共通・フォルダ・エントリ）を含�
     (v) => {
       (v.nodes.e as unknown as Record<string, unknown>).deletedFrom = 123;
     },
-    // フォルダフィールド不正（backupCrypto.ts:60）
+    // フォルダフィールド不正
     (v) => {
       (v.nodes.f as unknown as Record<string, unknown>).children = 'not-an-array';
     },
@@ -142,7 +155,7 @@ test('不正な形のノード（共通・フォルダ・エントリ）を含�
     (v) => {
       (v.nodes.f as unknown as Record<string, unknown>).envTag = 'unknown';
     },
-    // エントリフィールド不正（backupCrypto.ts:69）
+    // エントリフィールド不正
     (v) => {
       (v.nodes.e as unknown as Record<string, unknown>).kind = 'unknown';
     },

@@ -63,6 +63,26 @@ function restoreMenuFocus() {
   if (trigger instanceof HTMLButtonElement) trigger.focus();
 }
 
+function navigateMenu(event: React.KeyboardEvent<HTMLDivElement>) {
+  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+  const items = Array.from(
+    event.currentTarget.querySelectorAll<HTMLButtonElement>(
+      '[role="menuitem"]:not([aria-disabled="true"]):not(:disabled)',
+    ),
+  );
+  if (!items.length) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const index = items.indexOf(document.activeElement as HTMLButtonElement);
+  const next =
+    event.key === 'ArrowDown'
+      ? (index + 1) % items.length
+      : index <= 0
+        ? items.length - 1
+        : index - 1;
+  items[next]?.focus();
+}
+
 const BACK_ICON = (
   <svg
     aria-hidden="true"
@@ -307,7 +327,12 @@ export function Header({
               const menu = actions.addMenu;
               const folderEnabled = menu.canCreateFolder ?? true;
               return (
-                <div key={btn.id} ref={addMenuContainerRef} className={styles.menuAnchor}>
+                <div
+                  key={btn.id}
+                  ref={addMenuContainerRef}
+                  className={styles.menuAnchor}
+                  onKeyDown={navigateMenu}
+                >
                   <IconButton
                     type="button"
                     className={styles.iconButton}
@@ -375,7 +400,12 @@ export function Header({
             if (btn.id === 'menu' && hasHeaderMenu && actions?.headerMenu) {
               const headerMenu = actions.headerMenu;
               return (
-                <div key={btn.id} ref={headerMenuContainerRef} className={styles.menuAnchor}>
+                <div
+                  key={btn.id}
+                  ref={headerMenuContainerRef}
+                  className={styles.menuAnchor}
+                  onKeyDown={navigateMenu}
+                >
                   <IconButton
                     type="button"
                     className={styles.iconButton}

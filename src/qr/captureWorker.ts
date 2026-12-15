@@ -61,7 +61,10 @@ export function createQrCaptureWorker({
   // 開始・確定・中止・離脱が同時に届いても、撮影状態の読み書きを1つずつ行う。
   const locked = <T>(fn: () => Promise<T>) => withLock(QR_CAPTURE_LOCK, fn);
 
-  function sendToTab(tabId: number, msg: Msg) {
+  function sendToTab(
+    tabId: number,
+    msg: Extract<Msg, { type: 'CANCEL_QR_CAPTURE'; windowId?: never }>,
+  ) {
     // ロックの中で待たない（応答しないタブで開始・確定・中止が止まらないようにする）。
     // オーバーレイが既に無い（ページが閉じた・移動した）場合は届かなくてよい。
     void chrome.tabs.sendMessage(tabId, msg).catch(() => {});
@@ -110,12 +113,19 @@ export function createQrCaptureWorker({
           files: [QR_OVERLAY_FILE],
         });
         documentId = injected?.documentId;
-      } catch {
-        // 注入できない理由は URL の一覧ではなく、注入の失敗そのもので判定する（05-add-qr-region-capture D7）。
+      } catch (error) {
+        logger.error(error);
+        if (
+          error instanceof Error &&
+          /could not load file|failed to load.*script/i.test(error.message)
+        ) {
+          await fail(base, 'capture_error');
+          return;
+        }
         await fail(base, await failureReason(route));
         return;
       }
-      // 注入できてから待ちにする（範囲選択できないページで待ちの表示を出さない）。
+      // 注入成功後にだけ、確定・中止を受け付ける文書を記録する。
       try {
         await setQrCapture(
           { state: 'waiting', ...base, ...(documentId !== undefined && { documentId }) },
@@ -266,7 +276,7 @@ export function createQrCaptureWorker({
   }
 
   function onCancelFromPanel(
-    msg: Extract<Msg, { type: 'CANCEL_QR_CAPTURE' }>,
+    msg: Extract<Msg, { type: 'CANCEL_QR_CAPTURE'; windowId: number }>,
     sender: chrome.runtime.MessageSender,
   ) {
     if (!isFromSidePanel(sender)) return;
@@ -288,6 +298,7 @@ export function createQrCaptureWorker({
       case 'START_QR_CAPTURE':
         return onStart(msg, sender).catch((error) => unexpectedFailure(error, msg.windowId));
       case 'CANCEL_QR_CAPTURE':
+        if (msg.windowId === undefined) return;
         return onCancelFromPanel(msg, sender);
       case 'QR_REGION_SELECTED':
         return onRegionSelected(msg, sender).catch((error) => {
@@ -296,6 +307,7 @@ export function createQrCaptureWorker({
         });
       case 'QR_CAPTURE_CANCELLED':
         // ページ側（オーバーレイ）からの中止だけを、windowId を付けてサイドパネルへ中継する。
+        if (msg.windowId !== undefined) return;
         if (sender.tab?.id === undefined || sender.frameId !== 0 || isFromExtensionPage(sender))
           return;
         return onTabRemoved(sender.tab.id).catch((error) =>

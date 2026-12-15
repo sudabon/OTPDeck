@@ -30,7 +30,7 @@
 - **THEN** autoLockMinutes 15、lockOnScreenLock true、clipboardClearSeconds 0、showNextCodeWithinSeconds 5、levelLabels `["サービス", "環境", "ロール"]` として動作する
 
 ### Requirement: 欠けた値・壊れた値への対処
-拡張は、設定の項目が欠けている場合や型・範囲が不正な場合、その項目だけ既定値を使い、正しい項目は保存された値を使って動作しなければならない（SHALL）。設定の内容が壊れていることを理由に、ロック解除や自動ロックが止まってはならない（MUST NOT）。有効な範囲は、autoLockMinutes が1以上の整数、clipboardClearSeconds と showNextCodeWithinSeconds が0以上の整数、levelLabels が空でない文字列3つの配列、lockOnScreenLock が真偽値とする。
+拡張は、設定の項目が欠けている場合や型・範囲が不正な場合、その項目だけ既定値を使い、正しい項目は保存された値を使って動作しなければならない（SHALL）。設定の内容が壊れていることを理由に、ロック解除や自動ロックが止まってはならない（MUST NOT）。読み書き時の有効な範囲は、autoLockMinutes が1〜1440の整数、clipboardClearSeconds が0〜600の整数、showNextCodeWithinSeconds が0〜30の整数、levelLabels が空でない文字列3つの配列、lockOnScreenLock が真偽値とする。
 
 #### Scenario: 一部の項目が不正
 - **WHEN** 保存された設定の autoLockMinutes が文字列 `"abc"` で、lockOnScreenLock が false である

@@ -9,6 +9,7 @@ import {
   getVaultRev,
   openSecondPanelTab,
   setEditMode,
+  waitForVaultWrites,
 } from './editHelpers';
 
 test.describe('元に戻す・他ウィンドウとの整合・交互編集 (9.1, 9.3–9.6, 10.1–10.3)', () => {
@@ -88,7 +89,7 @@ test.describe('元に戻す・他ウィンドウとの整合・交互編集 (9.1
 
     await setEditMode(panel, true);
     await panel.keyboard.press(UNDO_SHORTCUT);
-    await panel.waitForTimeout(300);
+    await waitForVaultWrites(panel);
     await expect(panel.getByTestId(`folder-row-${f2}`)).toHaveCount(0);
   });
 
@@ -239,7 +240,8 @@ test.describe('元に戻す・他ウィンドウとの整合・交互編集 (9.1
       steps: 4,
     });
     await tabB.mouse.up();
-    await tabB.waitForTimeout(300);
+    await expect(tabB.getByTestId('drag-overlay')).toHaveCount(0);
+    await waitForVaultWrites(tabB);
     expect(await getVaultRev(sw)).toBe(revBeforeDrop);
     await expect(tabB.getByTestId('toast')).toHaveCount(0);
 

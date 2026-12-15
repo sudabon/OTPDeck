@@ -90,7 +90,8 @@ export function QrExport({ store, vault, id, close }: Props & { id: string }) {
               setError(overflow + ' ' + bad.map((i) => i.path).join('、'));
               return;
             }
-            void store.printJobs.open({ items, exportedAt: Date.now() }).catch(() => {
+            void store.printJobs.open({ items, exportedAt: Date.now() }).catch((error) => {
+              logger.error(error);
               if (store.getSnapshot().status === 'unlocked')
                 store.browse
                   .getState()
@@ -221,6 +222,7 @@ function Viewer({ store, vault, state, close }: Props & { state: QrExportState }
           />
           {envOption}
         </label>
+        <p>URIにはシークレットが含まれます。コピー後はクリップボードの履歴にもご注意ください。</p>
         <footer>
           <button
             disabled={!current?.account}
@@ -287,7 +289,10 @@ function Viewer({ store, vault, state, close }: Props & { state: QrExportState }
                 .then((blob) => {
                   if (active()) saveBlob(blob, pngFilename(current));
                 })
-                .catch(() => toast('保存できませんでした'));
+                .catch((error) => {
+                  logger.error(error);
+                  toast('保存できませんでした');
+                });
           }}
         />
       )}

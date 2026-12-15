@@ -4,6 +4,7 @@ import { createQrCaptureWorker } from '../src/qr/captureWorker';
 import {
   assertNever,
   broadcast,
+  isFromOffscreen,
   isFromSidePanel,
   isMsg,
   isOwnSender,
@@ -24,10 +25,12 @@ async function ensureAlarm() {
 async function checkAutoLock() {
   try {
     const last = await getLastActivityAt();
-    if (last === null) return false;
+    // 時刻だけが失われたセッションを放置しない。鍵自体はワーカーへ読み出さない。
+    if (last === null) return (await chrome.storage.session.getBytesInUse('dek')) > 0;
     const settings = await getSettings();
     return shouldAutoLock(Date.now(), last, settings);
   } catch (error) {
+    // 無操作時間を判定できない間も解除状態が続くのを防ぐ。
     logger.error(error);
     return true;
   }
@@ -54,8 +57,12 @@ export default defineBackground(() => {
       case 'QR_CAPTURE_FAILED':
         void qrCapture.handleMessage(msg, sender);
         return;
-      case 'VAULT_LOCKED':
       case 'CLIPBOARD_CLEAR_FAILED':
+        // 全パネルが閉じていても、次回表示まで失敗の有無だけを残す。
+        if (isFromOffscreen(sender))
+          void chrome.storage.session.set({ clipboardClearFailed: true }).catch(logger.error);
+        return;
+      case 'VAULT_LOCKED':
       case 'GET_PRINT_JOB':
         return;
       default:

@@ -21,7 +21,7 @@ export function listTrashRoots(vault: Vault): TreeNode[] {
 }
 
 /**
- * ゴミ箱内のフォルダの配下（または任意のノード配下）にあるエントリ総数を数える。
+ * 指定したフォルダ配下のエントリ総数を数える。フォルダ以外は 0 件とする。
  * ゴミ箱内のフォルダは isOnTree が false になるため、children を直接走査する。
  */
 export function countTrashedFolderEntries(vault: Vault, folderId: NodeId): number {

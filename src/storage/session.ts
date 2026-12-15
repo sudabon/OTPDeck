@@ -12,7 +12,9 @@ export async function getDek(session: StorageArea = chrome.storage.session) {
 
 export async function getLastActivityAt(session: StorageArea = chrome.storage.session) {
   const { lastActivityAt } = await session.get('lastActivityAt');
-  return typeof lastActivityAt === 'number' ? lastActivityAt : null;
+  return typeof lastActivityAt === 'number' && Number.isFinite(lastActivityAt)
+    ? lastActivityAt
+    : null;
 }
 
 export function saveSession(
@@ -22,6 +24,7 @@ export function saveSession(
   isCurrent = () => true,
 ) {
   return withLock(SESSION_LOCK, async () => {
+    // DEK を置くため、session のアクセスは信頼された拡張コンテキストに限定したままにする。
     if (isCurrent()) await session.set({ dek: toBase64(rawDek), lastActivityAt: Date.now() });
   });
 }

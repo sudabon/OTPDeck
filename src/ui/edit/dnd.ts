@@ -31,7 +31,7 @@ export function parseDropTarget(id: UniqueIdentifier | null | undefined): Parsed
 
 /**
  * ドラッグ中の項目について、候補となるフォルダ行・パンくずの各要素に move を試し適用し、
- * 移動できない要素の「ID -> 理由」マップを返す（06-add-hierarchy-editing D4）。
+ * 深さの超過と循環で移動できない要素の「ID -> 理由」マップを返す。
  */
 export function buildInvalidDropTargets(
   vault: Vault,

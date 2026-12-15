@@ -1,4 +1,5 @@
 import { localDate } from '../../src/core/exportLabel';
+import { logger } from '../../src/logging/logger';
 import {
   isMsg,
   isFromExtensionPage,
@@ -52,12 +53,18 @@ export async function startPrint(jobId: string | null) {
   }
   chrome.runtime.onMessage.addListener(receive);
   window.addEventListener('afterprint', clear);
+  let received = false;
   try {
     const result: PrintJobResponse | undefined = jobId
       ? await chrome.runtime.sendMessage({ type: 'GET_PRINT_JOB', jobId })
       : undefined;
     if (cleared) return;
-    if (!result?.ok) throw new Error('NO_JOB');
+    if (!result?.ok) {
+      clear();
+      document.body.replaceChildren('印刷データがありません。サイドパネルからやり直してください');
+      return;
+    }
+    received = true;
     document.body.replaceChildren();
     draw(result.job);
     timer = setTimeout(clear, 300000);
@@ -66,10 +73,15 @@ export async function startPrint(jobId: string | null) {
         if (!cleared) window.print();
       }),
     );
-  } catch {
+  } catch (error) {
+    logger.error(error);
     if (!cleared) {
       clear();
-      document.body.replaceChildren('印刷データがありません。サイドパネルからやり直してください');
+      document.body.replaceChildren(
+        received
+          ? '印刷用シートを描画できませんでした。サイドパネルからやり直してください'
+          : '印刷データがありません。サイドパネルからやり直してください',
+      );
     }
   }
 }

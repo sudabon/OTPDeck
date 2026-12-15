@@ -10,15 +10,22 @@ export interface Rect extends Size {
 
 export type QrCaptureFailure = 'restricted' | 'permission' | 'capture_error';
 
+type PanelCancel = { type: 'CANCEL_QR_CAPTURE'; windowId: number };
+type OverlayCancel = { type: 'CANCEL_QR_CAPTURE'; windowId?: never };
+type OverlayCancelled = { type: 'QR_CAPTURE_CANCELLED'; windowId?: never };
+type PanelCancelled = { type: 'QR_CAPTURE_CANCELLED'; windowId: number };
+
 // windowId は範囲選択を始めたウィンドウ。サイドパネルは自分のウィンドウ宛てだけを処理する。
 export type Msg =
   | { type: 'START_QR_CAPTURE'; windowId: number }
   // サイドパネル → サービスワーカーでは windowId を付け、自分のウィンドウの読み取りだけを中止させる。
   // サービスワーカー → ページ側では付けない。
-  | { type: 'CANCEL_QR_CAPTURE'; windowId?: number }
+  | PanelCancel
+  | OverlayCancel
   | { type: 'QR_REGION_SELECTED'; rect: Rect; viewport: Size }
   // ページ側は windowId を知らないので付けずに送り、サービスワーカーが付けて中継する。
-  | { type: 'QR_CAPTURE_CANCELLED'; windowId?: number }
+  | OverlayCancelled
+  | PanelCancelled
   | {
       type: 'QR_CAPTURED';
       imageDataUrl: string;
@@ -45,7 +52,8 @@ function isSize(value: unknown): value is Size {
 
 export function isMsg(raw: unknown): raw is Msg {
   if (!isRecord(raw)) return false;
-  switch (raw.type) {
+  const type = raw.type as Msg['type'];
+  switch (type) {
     case 'VAULT_LOCKED':
     case 'CLIPBOARD_CLEAR_FAILED':
     case 'ACTIVITY':
@@ -85,6 +93,8 @@ export function isMsg(raw: unknown): raw is Msg {
       );
     }
     default:
+      // 新しい Msg の分岐漏れはコンパイル時に検出し、実行時の未知の値は拒否する。
+      void (type satisfies never);
       return false;
   }
 }
@@ -108,6 +118,12 @@ export function isFromSidePanel(sender: Sender): boolean {
   return (
     isFromExtensionPage(sender) &&
     sender.url?.split(/[?#]/, 1)[0] === chrome.runtime.getURL('/sidepanel.html')
+  );
+}
+
+export function isFromOffscreen(sender: Sender): boolean {
+  return (
+    isOwnSender(sender) && sender.url?.split('#', 1)[0] === chrome.runtime.getURL('/offscreen.html')
   );
 }
 

@@ -28,11 +28,21 @@ test('結果は範囲選択を始めたウィンドウのサイドパネルに�
   await expect(
     panel.getByRole('status').filter({ hasText: 'ページ上でQRコードを囲んでください' }),
   ).toBeVisible();
+  const delivered = other.evaluate(
+    () =>
+      new Promise<number>((resolve) => {
+        chrome.runtime.onMessage.addListener(function onMessage(message) {
+          if (message.type !== 'QR_CAPTURED') return;
+          chrome.runtime.onMessage.removeListener(onMessage);
+          resolve(message.windowId);
+        });
+      }),
+  );
   await dragBox(page, (await page.locator('#qr').boundingBox())!, 4);
 
   await expect(panel.getByRole('dialog', { name: '取り込み' })).toBeVisible();
   await expect(panel.locator('#import-issuer')).toHaveValue(E2E_ISSUER);
-  await other.waitForTimeout(500);
+  expect(await delivered).toBe(a);
   await expect(other.getByRole('dialog', { name: '取り込み' })).toHaveCount(0);
   await expect(other.getByTestId('qr-capture-banner')).toHaveCount(0);
 });

@@ -2,6 +2,11 @@ import { expect, type Page, type Worker } from '@playwright/test';
 
 export const UNDO_SHORTCUT = process.platform === 'darwin' ? 'Meta+z' : 'Control+z';
 
+// キー操作やドロップで既にキューに入った保存を待ってから、変更がないことを検査する。
+export async function waitForVaultWrites(panel: Page) {
+  await panel.evaluate(() => navigator.locks.request('totp-tree-vault', () => undefined));
+}
+
 export async function getVaultRev(sw: Worker): Promise<number> {
   return sw.evaluate(async () => {
     const { vault } = await chrome.storage.local.get('vault');

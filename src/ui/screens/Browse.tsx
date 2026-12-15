@@ -211,7 +211,7 @@ export function Browse({ store, headerActions }: BrowseProps) {
     const detachVisibility = store.clock.getState().attachVisibility(document);
     const flushOnHidden = () => {
       if (document.visibilityState === 'hidden') {
-        void store.flushLastUsed().catch(() => {});
+        void store.flushLastUsed().catch(logger.error);
       }
     };
     document.addEventListener('visibilitychange', flushOnHidden);
@@ -499,7 +499,14 @@ export function Browse({ store, headerActions }: BrowseProps) {
 
   const handleDissolveFolder = useCallback(
     (folder: FolderNode) => {
-      void runEdit(store, 'dissolve', (v) => dissolveFolder(v, folder.id));
+      void runEdit(store, 'dissolve', (v) => dissolveFolder(v, folder.id), {
+        message: (_next, before) => {
+          const target = before.nodes[folder.id];
+          return target?.kind === 'folder' && target.envTag && target.children.length
+            ? `${EDIT_SUCCESS_MESSAGES.dissolve}。環境タグ「${target.envTag}」も解除されました`
+            : EDIT_SUCCESS_MESSAGES.dissolve;
+        },
+      });
     },
     [store],
   );
@@ -559,7 +566,11 @@ export function Browse({ store, headerActions }: BrowseProps) {
     if (!deleteTargetIds || deleteTargetIds.length === 0) return;
     const idsToDelete = deleteTargetIds;
     setDeleteTargetIds(null);
-    void runEdit(store, 'trash', (v) => trash(v, idsToDelete)).then((res) => {
+    void runEdit(store, 'trash', (v) => {
+      const remaining = idsToDelete.filter((id) => isOnTree(v, id));
+      if (!remaining.length) return { ok: false, error: { code: 'NOT_FOUND' } };
+      return trash(v, remaining);
+    }).then((res) => {
       if (res?.ok) {
         store.browse.getState().clearSelection();
       }
@@ -895,7 +906,12 @@ export function Browse({ store, headerActions }: BrowseProps) {
   if (!vault) return null;
 
   if (settingsPage) {
-    return <Settings store={store} settings={snapshot.settings} page={settingsPage} />;
+    return (
+      <>
+        <Settings store={store} settings={snapshot.settings} page={settingsPage} />
+        <Toast browse={store.browse} />
+      </>
+    );
   }
 
   if (trashOpen) {

@@ -75,6 +75,17 @@ test('注入できたら待ちにする', async () => {
   expect(notify).not.toHaveBeenCalled();
 });
 
+test('オーバーレイファイルの欠落は記録して撮影エラーを通知する', async () => {
+  const { qr, worker, sent } = setup();
+  const error = new Error("Could not load file 'qr-overlay.js'.");
+  const log = vi.spyOn(logger, 'error').mockImplementation(() => {});
+  qr.scripting.executeScript.mockRejectedValueOnce(error);
+  await worker.startCapture({ tabId: 3, windowId: 7 }, 'shortcut');
+  expect(log).toHaveBeenCalledWith(error);
+  expect(sent).toEqual([{ type: 'QR_CAPTURE_FAILED', reason: 'capture_error', windowId: 7 }]);
+  log.mockRestore();
+});
+
 test('注入に失敗したら restricted で、読み取り待ちにはしない', async () => {
   const { qr, session, worker, sent } = setup();
   qr.scripting.executeScript.mockRejectedValue(new Error('Cannot access a chrome:// URL'));
@@ -258,6 +269,7 @@ test('ページ側の中止に windowId を付けてサイドパネルへ中継�
   const { session, worker, sent } = setup();
   await session.set({ [QR_CAPTURE_KEY]: waiting(3) });
   await worker.handleMessage({ type: 'QR_CAPTURE_CANCELLED' }, pageSender(9));
+  await worker.handleMessage({ type: 'QR_CAPTURE_CANCELLED', windowId: 7 }, pageSender(3));
   expect(sent).toEqual([]);
   await worker.handleMessage({ type: 'QR_CAPTURE_CANCELLED' }, pageSender(3));
   expect(sent).toEqual([{ type: 'QR_CAPTURE_CANCELLED', windowId: 7 }]);

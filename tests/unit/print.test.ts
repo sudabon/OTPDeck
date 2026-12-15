@@ -7,7 +7,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-test.each(['missing', 'rejected', 'lock'] as const)(
+test.each(['missing', 'rejected', 'lock', 'render'] as const)(
   '印刷の失敗・応答前のロックで描画しない %s',
   async (mode) => {
     vi.useFakeTimers();
@@ -22,6 +22,7 @@ test.each(['missing', 'rejected', 'lock'] as const)(
         sendMessage: async () => {
           if (mode === 'rejected') throw new Error('no receiver');
           if (mode === 'missing') return { ok: false };
+          if (mode === 'render') return { ok: true, job: { exportedAt: 0, items: [null] } };
           return { ok: true, job: { items: [], exportedAt: 0 } };
         },
       },
@@ -38,7 +39,11 @@ test.each(['missing', 'rejected', 'lock'] as const)(
     expect(window.print).not.toHaveBeenCalled();
     expect(removeListener).toHaveBeenCalledWith(addListener.mock.calls[0]![0]);
     expect(document.body.textContent).toContain(
-      mode === 'lock' ? 'このタブを閉じて' : '印刷データがありません',
+      mode === 'lock'
+        ? 'このタブを閉じて'
+        : mode === 'render'
+          ? '描画できませんでした'
+          : '印刷データがありません',
     );
   },
 );

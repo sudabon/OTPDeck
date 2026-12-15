@@ -275,6 +275,7 @@ describe('Alt並べ替え・移動ダイアログ・複数選択・まとめる�
       expect(names).toEqual(['admin', 'ops', 'viewer', 'stg-admin', 'empty-folder']);
     });
     expect(screen.getByTestId('toast').textContent).toContain('フォルダを解除しました');
+    expect(screen.getByTestId('toast').textContent).toContain('環境タグ「prod」も解除されました');
     expect(store.getSnapshot().vault!.nodes[prodId]).toBeUndefined();
 
     // 空のフォルダの解除

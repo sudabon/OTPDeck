@@ -63,26 +63,33 @@ test('0 秒では3回コピーしても文書を作らずコードが残る', as
   expect(await contexts(sw)).toHaveLength(0);
 });
 
-test('最後のコピーから数え直す', async ({ panel }) => {
-  const { copy, at, read } = await prepare(panel);
+test('最後のコピーから数え直す', async ({ panel, sw }) => {
+  const { copy, read } = await prepare(panel);
   await addEntryViaUi(panel, 'second');
   await setSeconds(panel, 3);
-  const start = await copy();
-  const first = await read();
-  await panel.waitForTimeout(Math.max(0, start + 2000 - Date.now()));
+  await copy();
+  await expect.poll(() => contexts(sw)).toHaveLength(1);
+  const [first] = await contexts(sw);
+  // 古いタイマーが破棄され、新しい文書で同じ秒数の予約が始まることを確認する。
   await copy('second');
+  await expect
+    .poll(async () => {
+      const [current] = await contexts(sw);
+      return (
+        current && current.documentId !== first!.documentId && current.documentUrl?.endsWith('#s=3')
+      );
+    })
+    .toBe(true);
   const second = await read();
   expect(second).toMatch(/^\d{6}$/);
-  expect(first).not.toBe(second);
-  expect(await at(start, 4000)).toBe(second);
-  expect(await at(start, 6500)).toBe('');
+  await expect.poll(read, { timeout: 6500 }).toBe('');
 });
 
 for (const action of ['パネルを閉じる', 'ロック', '0秒に変更', '別の内容をコピー']) {
   test(action + '操作の後も消去する', async ({ panel }) => {
-    const { copy, at, other } = await prepare(panel);
+    const { copy, read, other } = await prepare(panel);
     await setSeconds(panel, 2);
-    const start = await copy();
+    await copy();
     if (action === 'パネルを閉じる') await panel.close();
     if (action === 'ロック')
       await panel.getByRole('button', { name: 'ロック', exact: true }).click();
@@ -91,9 +98,33 @@ for (const action of ['パネルを閉じる', 'ロック', '0秒に変更', '�
       await other.bringToFront();
       await other.evaluate(() => navigator.clipboard.writeText('other text'));
     }
-    expect(await at(start, 4000)).toBe('');
+    await expect.poll(read, { timeout: 5000 }).toBe('');
   });
 }
+
+test.describe('自動消去の失敗', () => {
+  test.use({ auditClipboard: 'fail' });
+  test('パネルを閉じている間の消去失敗を次回表示時に通知する', async ({ panel, context, sw }) => {
+    const url = panel.url();
+    await panel.close();
+    await sw.evaluate(() =>
+      chrome.offscreen.createDocument({
+        url: 'offscreen.html#s=1',
+        reasons: [chrome.offscreen.Reason.CLIPBOARD],
+        justification: '消去失敗の通知を確認する',
+      }),
+    );
+    const pending = () =>
+      sw.evaluate(
+        async () => (await chrome.storage.session.get('clipboardClearFailed')).clipboardClearFailed,
+      );
+    await expect.poll(pending).toBe(true);
+    const reopened = await context.newPage();
+    await reopened.goto(url);
+    await expect(reopened.getByTestId('toast')).toContainText('手動で消去してください');
+    await expect.poll(pending).toBeUndefined();
+  });
+});
 
 test.describe('消去時の情報の受け渡し', () => {
   test.use({ auditClipboard: true });

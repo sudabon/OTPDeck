@@ -133,6 +133,24 @@ describe('createEmptyVault & checkInvariants', () => {
     expect(() => assertInvariants(vault)).not.toThrow();
   });
 
+  test('ルートには環境タグを設定できない', () => {
+    const vault = createEmptyVault();
+    (vault.nodes[ROOT_ID] as FolderNode).envTag = 'prod';
+    expect(checkInvariants(vault)).toContainEqual(
+      expect.objectContaining({ code: 'INVALID_ROOT', nodeId: ROOT_ID }),
+    );
+  });
+
+  test('子の parentId と実際の親の不一致を報告する', () => {
+    const vault = createEmptyVault();
+    (vault.nodes[ROOT_ID] as FolderNode).children = ['a', 'b'];
+    vault.nodes.a = makeFolder('a', ROOT_ID);
+    vault.nodes.b = makeFolder('b', 'a');
+    expect(checkInvariants(vault)).toContainEqual(
+      expect.objectContaining({ code: 'PARENT_MISMATCH', nodeId: 'b' }),
+    );
+  });
+
   test('親の子の並びにないノードを違反として報告する', () => {
     const vault = createEmptyVault({ now: 1 });
     vault.nodes['f1'] = makeFolder('f1', ROOT_ID);

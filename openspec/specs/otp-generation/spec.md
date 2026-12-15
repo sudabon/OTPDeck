@@ -129,7 +129,8 @@ TOTP Tree がワンタイムパスワードを扱うための計算基盤とし�
 システムは `otpauth://totp/<ラベル>?<クエリ>` 形式の URI を解析し、issuer、account、シークレット、アルゴリズム、桁数、周期を取り出さなければならない（SHALL）。解析は次の規則に従わなければならない（SHALL）。
 
 - 入力の前後の空白は無視し、スキーム `otpauth` と種別 `totp` の大文字小文字は区別しない
-- ラベルはパーセントデコードした後、最初の `:` で issuer と account に分け、それぞれ前後の空白を除く。`:` がなければ全体を account とする。空になった issuer と account は「なし」とする
+- ラベルはパーセントデコード前の最初の `:` で issuer と account に分け、それぞれをデコードして前後の空白を除く。空になった issuer と account は「なし」とする
+- 生の `:` がない場合は、デコードして前後の空白を除いたラベル全体を account とする。ただし、空でないクエリの issuer に `:` を続けた文字列で始まる場合は、その接頭辞を除き、残りの前後の空白を除いたものを account とする。空なら「なし」とする
 - クエリの `issuer` パラメータが空でなければ、ラベル側の issuer より優先する
 - シークレットは「Base32 シークレットの正規化」の規則で正規化した値を返す
 - 未知のパラメータ（`image` など）は無視する
@@ -143,6 +144,16 @@ TOTP Tree がワンタイムパスワードを扱うための計算基盤とし�
 
 - **WHEN** `otpauth://totp/john?secret=jbswy3dpehpk3pxp` を解析する
 - **THEN** issuer はなし、account は `john`、シークレットは大文字に正規化された `JBSWY3DPEHPK3PXP` になる
+
+#### Scenario: エンコードされたコロンを含むアカウント名
+
+- **WHEN** `otpauth://totp/user%3Aadmin?secret=JBSWY3DPEHPK3PXP` を解析する
+- **THEN** issuer はなし、account は `user:admin` になる
+
+#### Scenario: エンコードされた区切りとクエリの issuer がある場合
+
+- **WHEN** `otpauth://totp/ACME%3Ajohn?secret=JBSWY3DPEHPK3PXP&issuer=ACME` を解析する
+- **THEN** issuer は `ACME`、account は `john` になる
 
 #### Scenario: issuer パラメータの優先
 

@@ -17,10 +17,6 @@ export class PanelErrorBoundary extends Component<
     return { failed: true };
   }
 
-  componentDidCatch(error: unknown) {
-    logger.error(error);
-  }
-
   private async lockAndRetry() {
     try {
       await this.props.store.lockNow();

@@ -11,6 +11,7 @@ import {
 import {
   ROOT_ID,
   type EntryNode,
+  type FolderNode,
   type Result,
   type TreeError,
   type Vault,
@@ -129,6 +130,17 @@ describe('editActions (2.3, 2.4)', () => {
     expect(store.browse.getState().toast?.action).toBeUndefined();
   });
 
+  test('同じ操作の元に戻すを連打しても保存は一度で成功通知が残る', async () => {
+    const { store } = createFakeStore(buildSampleVault());
+    await runEdit(store, 'rename', (v) => rename(v, 'id-3', 'ops'));
+    const mutate = vi.spyOn(store.repo, 'mutate');
+    const [first, second] = await Promise.all([runUndo(store), runUndo(store)]);
+    expect(first.ok).toBe(true);
+    expect(second).toEqual({ ok: false, code: 'EMPTY' });
+    expect(mutate).toHaveBeenCalledOnce();
+    expect(store.browse.getState().toast?.message).toBe('元に戻しました');
+  });
+
   test('runUndo: コピーによる最終使用時刻更新を挟んでも元に戻せ、別変更が入ると OUTDATED になる', async () => {
     const initial = buildSampleVault();
     const { store, getVault, setVault } = createFakeStore(initial);
@@ -212,6 +224,41 @@ describe('editActions (2.3, 2.4)', () => {
     expect(browse.getState().toast).toBeNull();
 
     errorSpy.mockRestore();
+  });
+
+  test.each([
+    ['secret', 'MFRGGZDFMZTWQ2LK'],
+    ['algorithm', 'SHA256'],
+    ['digits', 8],
+    ['period', 60],
+  ] as const)('otp.%s だけが異なっても元に戻せない', (field, value) => {
+    const base = buildSampleVault();
+    const changed = structuredClone(base);
+    Object.assign((changed.nodes['id-3'] as EntryNode).otp, { [field]: value });
+    expect(sameIgnoringUsage(base, changed)).toBe(false);
+  });
+
+  test.each([
+    'id',
+    'parentId',
+    'name',
+    'createdAt',
+    'deletedAt',
+    'deletedFrom',
+    'issuer',
+    'account',
+    'note',
+    'sourceOrigin',
+    'envTag',
+    'children',
+  ])('%s の変更だけでも元に戻せない', (field) => {
+    const base = buildSampleVault();
+    const changed = structuredClone(base);
+    if (field === 'children') (changed.nodes[ROOT_ID] as FolderNode).children.reverse();
+    else if (field === 'envTag') (changed.nodes['id-1'] as FolderNode).envTag = 'prod';
+    else
+      Object.assign(changed.nodes['id-3']!, { [field]: field.endsWith('At') ? 2000 : 'changed' });
+    expect(sameIgnoringUsage(base, changed)).toBe(false);
   });
 
   test('fast-check: sameIgnoringUsage と withLatestUsage の性質', () => {

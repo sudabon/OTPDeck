@@ -15,6 +15,17 @@ export const logger = {
   },
 };
 
+// React の第2引数（コンポーネントスタック等）をそのまま出力しない。
+function reportReactError(error: unknown) {
+  logger.error(error);
+}
+
+export const reactErrorHandlers = {
+  onCaughtError: reportReactError,
+  onUncaughtError: reportReactError,
+  onRecoverableError: reportReactError,
+};
+
 export function installErrorHandlers() {
   globalThis.addEventListener('error', (event) => {
     event.preventDefault();

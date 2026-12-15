@@ -27,12 +27,15 @@ test.each([undefined, null, true, 'bad', 1, [], {}])('設定がない場合の�
 
 test.each([
   ['autoLockMinutes', 0],
+  ['autoLockMinutes', 1441],
   ['autoLockMinutes', 1.5],
   ['autoLockMinutes', '15'],
   ['lockOnScreenLock', 0],
   ['clipboardClearSeconds', -1],
+  ['clipboardClearSeconds', 601],
   ['clipboardClearSeconds', '30'],
   ['showNextCodeWithinSeconds', -1],
+  ['showNextCodeWithinSeconds', 31],
   ['showNextCodeWithinSeconds', 1.2],
   ['levelLabels', ['A', 'B']],
   ['levelLabels', ['A', '', 'C']],
@@ -42,6 +45,18 @@ test.each([
     ...valid,
     [key]: DEFAULT_SETTINGS[key],
   });
+});
+
+test('上限値は保存し、上限を超える値は項目ごとの既定値に戻す', async () => {
+  const local = fakeStorage();
+  const max = { autoLockMinutes: 1440, clipboardClearSeconds: 600, showNextCodeWithinSeconds: 30 };
+  await updateSettings(max, local);
+  expect(await getSettings(local)).toMatchObject(max);
+  await updateSettings(
+    { autoLockMinutes: 1441, clipboardClearSeconds: 601, showNextCodeWithinSeconds: 31 },
+    local,
+  );
+  expect(local.values.settings).toEqual(DEFAULT_SETTINGS);
 });
 
 test('読み直して部分更新し、設定以外の値を保存しない', async () => {

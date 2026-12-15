@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { parseSettingInput, type SettingInputKey } from '../../core/settingsInput';
+import { logger } from '../../logging/logger';
 import type { Settings as Values } from '../../storage/settings';
 import type { PanelStore } from '../store';
 import { useInitialFocus } from '../focus';
@@ -53,7 +54,8 @@ function Field({
         return { levelLabels };
       });
       setDraft((latest) => (latest === draft ? undefined : latest));
-    } catch {
+    } catch (error) {
+      logger.error(error);
       if (pending.current === draft) setError(saveError);
     } finally {
       if (pending.current === draft) pending.current = null;
@@ -102,9 +104,10 @@ function Shortcuts() {
   const [commands, setCommands] = useState<chrome.commands.Command[]>([]);
   const [error, setError] = useState('');
   useEffect(() => {
-    void chrome.commands
-      .getAll()
-      .then(setCommands, () => setError('ショートカットを取得できませんでした'));
+    void chrome.commands.getAll().then(setCommands, (error) => {
+      logger.error(error);
+      setError('ショートカットを取得できませんでした');
+    });
   }, []);
   return (
     <section>
@@ -128,9 +131,10 @@ function Shortcuts() {
       <button
         type="button"
         onClick={() =>
-          void chrome.tabs
-            .create({ url: 'chrome://extensions/shortcuts' })
-            .catch(() => setError('ショートカットの設定を開けませんでした'))
+          void chrome.tabs.create({ url: 'chrome://extensions/shortcuts' }).catch((error) => {
+            logger.error(error);
+            setError('ショートカットの設定を開けませんでした');
+          })
         }
       >
         ショートカットを変更
@@ -191,7 +195,10 @@ export function Settings({
               setPendingLock(lockOnScreenLock);
               void store
                 .saveSetting(() => ({ lockOnScreenLock }))
-                .catch(() => setError(saveError))
+                .catch((error) => {
+                  logger.error(error);
+                  setError(saveError);
+                })
                 .finally(() =>
                   setPendingLock((pending) => (pending === lockOnScreenLock ? undefined : pending)),
                 );

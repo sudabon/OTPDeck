@@ -155,8 +155,7 @@ async function otherProfile(run: (page: Page) => Promise<void>) {
     await context.close();
   }
 }
-test('10.4 別プロファイルへの置き換え', async ({ panel: p }) => {
-  await seed(p, 1);
+async function downloadBackup(p: Page) {
   await backup(p);
   await btn(p, '暗号化バックアップを書き出す');
   await auth(p);
@@ -164,7 +163,39 @@ test('10.4 別プロファイルへの置き換え', async ({ panel: p }) => {
   await p.getByLabel(label + '（確認）').fill(password);
   const download = p.waitForEvent('download');
   await btn(p, '書き出す');
-  const file = await download;
+  return download;
+}
+
+test('3段のバックアップは確認後にだけホーム直下に追加される', async ({ panel: p, sw }) => {
+  for (const name of ['ServiceTest', 'prod', 'team']) {
+    await createFolderViaUi(p, name);
+    await btn(p, name + ' を開く');
+  }
+  await addEntryViaUi(p, 'admin');
+  const file = await downloadBackup(p);
+  const rev = await getVaultRev(sw);
+  await btn(p, 'バックアップから復元');
+  await p.getByLabel('バックアップファイル').setInputFiles(await file.path());
+  await p.getByLabel(label).fill(password);
+  await btn(p, '読み込む');
+  const add = p.getByRole('dialog').getByRole('button', { name: '追加', exact: true });
+  await add.click();
+  await btn(p, 'キャンセル');
+  expect(await getVaultRev(sw)).toBe(rev);
+  await add.click();
+  await btn(p, 'ホーム直下に追加');
+  const folders = p.getByRole('button', { name: 'ServiceTest を開く' });
+  await expect(folders).toHaveCount(2);
+  expect(await getVaultRev(sw)).toBe(rev + 1);
+  await folders.last().click();
+  await btn(p, 'prod を開く');
+  await btn(p, 'team を開く');
+  await expect(p.getByTestId('folder-list')).toContainText('admin');
+});
+
+test('10.4 別プロファイルへの置き換え', async ({ panel: p }) => {
+  await seed(p, 1);
+  const file = await downloadBackup(p);
   const text = await readFile(await file.path(), 'utf8');
   expect(text).not.toContain(E2E_SECRET);
   expect(text).not.toContain('ServiceTest');

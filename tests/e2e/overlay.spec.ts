@@ -64,8 +64,7 @@ test('小さすぎる選択とクリックは無視して、選び直せる', as
   await waitForOverlay(page);
   await drag(page, { x: 600, y: 200 }, { x: 615, y: 300 });
   await page.mouse.click(700, 400);
-  await page.waitForTimeout(300);
-  expect(await overlayHostCount(page)).toBe(1);
+  await waitForOverlay(page);
   expect(await captureCount(panel)).toBe(0);
   await expect(waitingBanner(panel)).toBeVisible();
 
@@ -125,14 +124,21 @@ test('右クリックでオーバーレイを外し、ページの右クリッ�
 test('二重に始めてもオーバーレイは1つで、撮影は1回だけ', async ({ context, panel }) => {
   await recordCaptures(panel);
   const page = await openFixture(context, 'white-200');
+  const startedAt = () =>
+    panel.evaluate(async () => {
+      const { qrCapture } = await chrome.storage.session.get('qrCapture');
+      return (qrCapture as { startedAt: number } | undefined)?.startedAt;
+    });
   await startCapture(panel);
   await waitForOverlay(page);
+  await expect(waitingBanner(panel)).toBeVisible();
+  const first = await startedAt();
   await startCapture(panel);
-  await page.waitForTimeout(300);
+  await expect.poll(startedAt).toBeGreaterThan(first!);
   expect(await overlayHostCount(page)).toBe(1);
   await dragBox(page, (await page.locator('#qr').boundingBox())!, 4);
   await expect(panel.getByRole('dialog', { name: '取り込み' })).toBeVisible();
-  await page.waitForTimeout(500);
+  await expect.poll(startedAt).toBeUndefined();
   expect(await captureCount(panel)).toBe(1);
 });
 
@@ -327,8 +333,7 @@ test('ページのスクリプトが作った偽のイベントでは、範囲�
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     host.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, composed: true }));
   });
-  await page.waitForTimeout(300);
-  expect(await overlayHostCount(page)).toBe(1);
+  await waitForOverlay(page);
   expect(await captureCount(panel)).toBe(0);
   await expect(waitingBanner(panel)).toBeVisible();
 });
@@ -346,8 +351,7 @@ test('待ちの間に iframe が読み込み直されても、範囲選択を続
   });
   await expect.poll(() => page.frames().some((f) => f.url().includes('reload=1'))).toBe(true);
   await page.waitForLoadState('load');
-  await page.waitForTimeout(500);
-  expect(await overlayHostCount(page)).toBe(1);
+  await waitForOverlay(page);
   await expect(waitingBanner(panel)).toBeVisible();
   await dragBox(page, (await frame.boundingBox())!, 4);
   await expect(panel.getByRole('dialog', { name: '取り込み' })).toBeVisible();

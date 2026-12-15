@@ -1,7 +1,7 @@
 import { parseVault } from '../core/parseVault';
 import type { Vault } from '../core/types';
 import { fromBase64, toBase64 } from './base64';
-import { DEFAULT_KDF_ITERATIONS, deriveKek } from './kdf';
+import { assertKdfIterations, DEFAULT_KDF_ITERATIONS, deriveKek } from './kdf';
 
 type Bytes = Uint8Array<ArrayBuffer>;
 interface Ciphertext {
@@ -21,9 +21,22 @@ export interface VaultBlob {
 
 export type Envelope = Pick<VaultBlob, 'kdf' | 'wrappedKey'>;
 
-export class WrongPasswordError extends Error {}
-export class CorruptedVaultError extends Error {}
-export class UnsupportedFormatError extends Error {}
+export class WrongPasswordError extends Error {
+  override name = 'WrongPasswordError';
+}
+export class CorruptedVaultError extends Error {
+  override name = 'CorruptedVaultError';
+}
+export class UnsupportedFormatError extends Error {
+  override name = 'UnsupportedFormatError';
+}
+
+export class VaultDataError extends CorruptedVaultError {
+  override name = 'VaultDataError';
+  constructor(readonly stage: 'decrypt' | 'json' | 'schema') {
+    super(`Vault data: ${stage}`);
+  }
+}
 
 const encoder = new TextEncoder();
 const keyAAD = encoder.encode('totp-tree:v1:key');
@@ -37,6 +50,7 @@ export function assertVaultBlob(value: unknown): asserts value is VaultBlob {
     !kdf ||
     kdf.name !== 'PBKDF2' ||
     kdf.hash !== 'SHA-256' ||
+    // 旧版で保存されたボールトは読み出せるようにし、新規の鍵のラップ時に上限を適用する。
     !Number.isSafeInteger(kdf.iterations) ||
     kdf.iterations < 1 ||
     kdf.iterations > 0xffffffff ||
@@ -83,6 +97,7 @@ async function open(key: CryptoKey, data: Ciphertext, additionalData: Bytes): Pr
 }
 
 async function wrap(rawDek: Bytes, password: string, iterations: number): Promise<Envelope> {
+  assertKdfIterations(iterations);
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const kek = await deriveKek(password, salt, iterations);
   return {
@@ -120,17 +135,22 @@ export async function encryptVaultData(vault: Vault, dek: CryptoKey): Promise<Ci
 
 export async function decryptVaultData(data: Ciphertext, dek: CryptoKey): Promise<Vault> {
   let bytes: Bytes | undefined;
+  let stage: VaultDataError['stage'] = 'decrypt';
+  let vault: Vault | null;
   try {
     bytes = await open(dek, data, dataAAD);
-    const vault = parseVault(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)));
-    if (!vault) throw new CorruptedVaultError();
-    return vault;
+    stage = 'json';
+    const raw: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    stage = 'schema';
+    vault = parseVault(raw);
   } catch {
-    // JSON やツリーの検証エラーに含まれ得る平文を伝播させない。
-    throw new CorruptedVaultError();
+    // パーサーの例外には平文が含まれ得るため、失敗した段階だけを伝える。
+    throw new VaultDataError(stage);
   } finally {
     bytes?.fill(0);
   }
+  if (!vault) throw new VaultDataError('schema');
+  return vault;
 }
 
 export async function createVaultBlob(

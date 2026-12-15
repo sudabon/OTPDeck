@@ -69,6 +69,12 @@ function checkCss(css: string) {
 }
 
 const files = readdirSync(output, { recursive: true, encoding: 'utf8' });
+test('本番の全スクリプトから開発用シードが除外されている', () => {
+  const scripts = files.filter((name) => name.endsWith('.js'));
+  expect(scripts.length).toBeGreaterThan(0);
+  for (const file of scripts) expect(read(file), file).not.toContain('__seedDevVault');
+});
+
 test('サイドパネルの HTML が含まれる', () => {
   expect(files).toContain('sidepanel.html');
   expect(files).toContain('offscreen.html');

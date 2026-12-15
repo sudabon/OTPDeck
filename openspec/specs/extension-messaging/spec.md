@@ -16,7 +16,7 @@
 - `QR_CAPTURE_FAILED`（理由: `restricted` / `permission` / `capture_error`）: サービスワーカー → サイドパネル
 - `VAULT_LOCKED`: ロック処理を行ったコンテキスト → すべてのサイドパネルと拡張のページ
 - `ACTIVITY`: サイドパネル → サービスワーカー
-- `CLIPBOARD_CLEAR_FAILED`: オフスクリーン文書 → サイドパネル。自動消去の失敗だけを伝え、コピーした内容は含めない
+- `CLIPBOARD_CLEAR_FAILED`: オフスクリーン文書 → サイドパネル・サービスワーカー。自動消去の失敗だけを伝え、コピーした内容は含めない。サービスワーカーはパネルに表示されるまで失敗の有無だけをセッションに保持する
 - `GET_PRINT_JOB`（ジョブ ID）: 印刷ページ → サイドパネル
 
 #### Scenario: 未知の種類のメッセージ

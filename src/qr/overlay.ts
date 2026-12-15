@@ -244,7 +244,7 @@ function createOverlay(deps: OverlayDeps, onGone: () => void): QrOverlay {
 
   function onContextMenu(event: MouseEvent) {
     if (!event.isTrusted) return;
-    // ページの右クリックメニューは開かせない。
+    // 範囲選択中のコンテキストメニュー操作は、選択の中止として扱う。
     event.preventDefault();
     event.stopImmediatePropagation();
     cancel();
@@ -297,7 +297,7 @@ export function startQrOverlay(deps: OverlayDeps = defaultDeps): QrOverlay {
       // 自拡張のサービスワーカーまたは拡張ページからの中止だけを受け付ける
       // （タブ内のコンテンツスクリプトは sender.tab があるため除外する）。
       if (sender.id !== chrome.runtime.id || sender.tab || !isMsg(msg)) return;
-      if (msg.type === 'CANCEL_QR_CAPTURE') state.overlay?.remove();
+      if (msg.type === 'CANCEL_QR_CAPTURE' && msg.windowId === undefined) state.overlay?.remove();
     });
   }
   if (state.overlay) {

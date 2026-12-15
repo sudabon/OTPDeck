@@ -18,6 +18,7 @@ import { DEFAULT_KDF_ITERATIONS } from '../crypto/kdf';
 import {
   CorruptedVaultError,
   UnsupportedFormatError,
+  VaultDataError,
   WrongPasswordError,
   decryptVaultData,
   importDek,
@@ -29,6 +30,7 @@ import {
   assertNever,
   broadcast,
   isFromExtensionPage,
+  isFromOffscreen,
   isMsg,
   isOwnSender,
 } from '../messaging/types';
@@ -36,6 +38,7 @@ import { withWebLock, type StorageArea, type StorageListener } from '../storage/
 import { getDek, lockVault, saveSession } from '../storage/session';
 import {
   DEFAULT_SETTINGS,
+  getCopySettings,
   getSettings,
   sanitizeSettings,
   updateSettings,
@@ -811,6 +814,16 @@ function logUnexpectedError(error: unknown) {
 
 export function errorMessage(error: unknown) {
   if (error instanceof WrongPasswordError) return 'パスワードが違います';
+  if (error instanceof VaultDataError) {
+    switch (error.stage) {
+      case 'decrypt':
+        return 'ボールトを復号できませんでした。破損の可能性があります。バックアップからの復元手順を確認してください。';
+      case 'json':
+        return '復号したボールトのデータを読み取れませんでした。';
+      case 'schema':
+        return 'ボールトの内容を検証できませんでした。拡張機能のバージョンを確認してください。';
+    }
+  }
   if (error instanceof CorruptedVaultError)
     return 'ボールトが破損しています。別の Chrome プロファイルでバックアップを復元してください。';
   return '処理に失敗しました。もう一度お試しください。';
@@ -875,10 +888,12 @@ export function createPanelStore({
   }
 
   async function flushLastUsed(): Promise<void> {
+    const start = generation;
     cancelLastUsedTimer();
     if (flushing) {
       await flushing;
     }
+    if (start !== generation) return;
     const pending = new Map(browse.getState().pendingLastUsed);
     if (pending.size === 0 || state.status !== 'unlocked') return;
 
@@ -899,7 +914,7 @@ export function createPanelStore({
         }
         return { ok: true, value: updatedAny ? next : vault };
       });
-      browse.getState().clearCommittedLastUsed(pending);
+      if (start === generation) browse.getState().clearCommittedLastUsed(pending);
     })();
 
     flushing = run;
@@ -959,6 +974,7 @@ export function createPanelStore({
     // 進行中の復号結果でロック状態が上書きされるのを防ぐ。
     generation++;
     cancelLastUsedTimer();
+    flushing = null;
     clock.getState().stop();
     codeCache.clear();
     browse.getState().reset();
@@ -981,11 +997,17 @@ export function createPanelStore({
   }
 
   async function lockNow() {
+    // 最終使用時刻の保存が別ウィンドウの書き込み待ちでも、手動ロックを優先する。
+    let timeout: ReturnType<typeof setTimeout> | undefined;
     try {
-      await flushLastUsed();
-    } catch (error) {
-      // 保存に失敗しても手動ロックは止めない。
-      logUnexpectedError(error);
+      await Promise.race([
+        flushLastUsed().catch(logUnexpectedError),
+        new Promise<void>((resolve) => {
+          timeout = setTimeout(resolve, 500);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timeout);
     }
     await lockVault(session, notify, withLock);
     lockLocal();
@@ -1007,9 +1029,25 @@ export function createPanelStore({
       const settings = await getSettings(local);
       publish({ ...state, settings });
     } catch (error) {
-      // 読み取り失敗時は既定値を維持する。
+      // 読み取り失敗時は直前の設定（初回は既定値）を維持する。
       logger.error(error);
     }
+  }
+
+  function showClipboardFailure() {
+    const message = 'クリップボードの自動消去に失敗しました。手動で消去してください。';
+    if (state.status === 'unlocked') {
+      if (browse.getState().toast?.message !== message)
+        browse.getState().showToast({ message, tone: 'error', durationMs: 5000 });
+    } else if (state.status !== 'loading' && !state.notice?.includes(message)) {
+      publish({ ...state, notice: [state.notice, message].filter(Boolean).join(' ') });
+    }
+  }
+
+  function consumeClipboardFailure() {
+    if (state.status === 'loading') return;
+    showClipboardFailure();
+    void session.remove(['clipboardClearFailed']).catch(logger.error);
   }
 
   // 起動・他のパネルの解除・新規作成時に保存済みの状態と同期する。
@@ -1038,9 +1076,15 @@ export function createPanelStore({
       } finally {
         raw?.fill(0);
       }
-    }).catch((error) => {
-      if (start === generation) failed(error);
-    });
+    })
+      .catch((error) => {
+        if (start === generation) failed(error);
+      })
+      .then(async () => {
+        if (start !== generation) return;
+        const pending = await session.get('clipboardClearFailed').catch(logger.error);
+        if (pending?.clipboardClearFailed === true) consumeClipboardFailure();
+      });
   }
 
   function unlock(password: string) {
@@ -1094,16 +1138,9 @@ export function createPanelStore({
       case 'VAULT_LOCKED':
         if (isFromExtensionPage(sender)) lockLocal();
         return;
-      case 'CLIPBOARD_CLEAR_FAILED': {
-        if (sender.url?.split('#', 1)[0] !== chrome.runtime.getURL('/offscreen.html')) return;
-        const message = 'クリップボードの自動消去に失敗しました。手動で消去してください。';
-        if (state.status === 'unlocked') {
-          browse.getState().showToast({ message, tone: 'error', durationMs: 5000 });
-        } else if (state.status === 'locked' && !state.notice) {
-          publish({ ...state, notice: message });
-        }
+      case 'CLIPBOARD_CLEAR_FAILED':
+        if (isFromOffscreen(sender)) showClipboardFailure();
         return;
-      }
       case 'ACTIVITY':
       case 'START_QR_CAPTURE':
       case 'CANCEL_QR_CAPTURE':
@@ -1121,7 +1158,8 @@ export function createPanelStore({
   }
 
   function connect() {
-    const onSession: StorageListener = ({ dek }) => {
+    const onSession: StorageListener = ({ dek, clipboardClearFailed }) => {
+      if (clipboardClearFailed?.newValue === true) consumeClipboardFailure();
       if (!dek) return;
       if (dek.newValue === undefined) lockLocal();
       else if (state.status === 'locked' || state.status === 'loading')
@@ -1153,7 +1191,7 @@ export function createPanelStore({
     setup,
     unlock,
     verifyPassword,
-    getSettings: () => getSettings(local),
+    getSettings: () => getCopySettings(local),
     saveSetting,
     printJobs,
     iterations,

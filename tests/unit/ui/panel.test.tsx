@@ -5,7 +5,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { Panel, PanelErrorBoundary } from '../../../src/ui/screens/Panel';
 import { PasswordForm } from '../../../src/ui/screens/PasswordForm';
 import { WrongPasswordError } from '../../../src/crypto/vaultCrypto';
-import { logger } from '../../../src/logging/logger';
+import { logger, reactErrorHandlers } from '../../../src/logging/logger';
 import { createPanelStore } from '../../../src/ui/store';
 import { fakeLock, fakeStorage } from '../fakeStorage';
 import { createUnlockedHarness } from './helpers';
@@ -59,8 +59,9 @@ test('描画が失敗してもロックを再試行でき、成功後はパス�
     <PanelErrorBoundary store={store}>
       <BrokenBrowse />
     </PanelErrorBoundary>,
+    { onCaughtError: reactErrorHandlers.onCaughtError },
   );
-  expect(log).toHaveBeenCalledWith(error);
+  expect(log).toHaveBeenCalledExactlyOnceWith(error);
   session.remove.mockRejectedValueOnce(new Error('storage failed'));
   await user.click(screen.getByRole('button', { name: 'ロックして再試行' }));
   expect(await screen.findByText(/ロックに失敗/)).toBeTruthy();

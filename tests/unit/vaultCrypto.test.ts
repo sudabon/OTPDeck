@@ -3,10 +3,14 @@ import { addEntry, createEmptyVault, createFolder } from '../../src/core/tree';
 import { ROOT_ID } from '../../src/core/types';
 import { toBase64, fromBase64 } from '../../src/crypto/base64';
 import { deriveKek } from '../../src/crypto/kdf';
+import { encryptBackup } from '../../src/crypto/backupCrypto';
+import { errorMessage } from '../../src/ui/store';
 import {
   CorruptedVaultError,
   UnsupportedFormatError,
+  VaultDataError,
   WrongPasswordError,
+  assertVaultBlob,
   createVaultBlob,
   decryptVaultData,
   encryptVaultData,
@@ -17,6 +21,57 @@ import {
 const password = 'test-vault-passphrase';
 const vault = createEmptyVault();
 const create = () => createVaultBlob(password, vault, 1000);
+
+test('旧版で保存できた反復回数は読み込み時の形式検証で拒否しない', async () => {
+  const blob = await create();
+  blob.kdf.iterations = 0xffffffff;
+  expect(() => assertVaultBlob(blob)).not.toThrow();
+  blob.kdf.iterations++;
+  expect(() => assertVaultBlob(blob)).toThrow(CorruptedVaultError);
+});
+
+test('新規ボールトとバックアップは同じ反復回数の上限を持つ', async () => {
+  const iterations = 10_000_001;
+  await expect(createVaultBlob(password, vault, iterations)).rejects.toThrow(RangeError);
+  await expect(encryptBackup(vault, password, { iterations })).rejects.toThrow(RangeError);
+});
+
+test('復号、JSON、スキーマの失敗を区別し、平文を例外に残さない', async () => {
+  const blob = await create();
+  const { dek } = await unlockVaultBlob(blob, password);
+  const enc = new TextEncoder();
+  const messages = new Set<string>();
+  for (const [stage, text] of [
+    ['decrypt', null],
+    ['json', 'private-account is not JSON'],
+    ['schema', '{"name":"private-account"}'],
+  ] as const) {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct =
+      text === null
+        ? ''
+        : toBase64(
+            new Uint8Array(
+              await crypto.subtle.encrypt(
+                { name: 'AES-GCM', iv, additionalData: enc.encode('totp-tree:v1:data') },
+                dek,
+                enc.encode(text),
+              ),
+            ),
+          );
+    const error = await decryptVaultData({ iv: toBase64(iv), ct }, dek).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(VaultDataError);
+    expect(error).toMatchObject({
+      name: 'VaultDataError',
+      stage,
+      message: expect.stringContaining(stage),
+    });
+    expect(String(error)).not.toContain('private-account');
+    expect(error).not.toHaveProperty('cause');
+    messages.add(errorMessage(error));
+  }
+  expect(messages.size).toBe(3);
+});
 
 test('復号したボールト内の不正な OTP を破損として扱う', async () => {
   const data = addEntry(

@@ -1,7 +1,7 @@
 import type { NodeId, Result, TreeError, Vault } from '../../core/types';
 import { logger } from '../../logging/logger';
 import { LockedError, type Mutation } from '../../storage/vaultRepo';
-import type { BrowseStore } from '../store';
+import type { BrowseStore, UndoSnapshot } from '../store';
 import {
   DUPLICATE_MOVE_SUFFIX,
   EDIT_SAVE_FAILED_MESSAGE,
@@ -169,6 +169,8 @@ export async function runEdit(
   return result;
 }
 
+const pendingUndos = new WeakSet<UndoSnapshot>();
+
 export async function runUndo(
   store: EditStoreDeps,
 ): Promise<
@@ -176,11 +178,12 @@ export async function runUndo(
 > {
   const browse = store.browse.getState();
   const undo = browse.edit.undo;
-  if (!undo) {
+  if (!undo || pendingUndos.has(undo)) {
     return { ok: false, code: 'EMPTY' };
   }
 
   let result: Result<Vault, { code: 'OUTDATED' }>;
+  pendingUndos.add(undo);
   try {
     result = await store.repo.mutate<{ code: 'OUTDATED' }>((currentVault) => {
       if (!sameIgnoringUsage(currentVault, undo.after)) {
@@ -201,6 +204,8 @@ export async function runUndo(
       });
     }
     return { ok: false, code: 'FAILED' };
+  } finally {
+    pendingUndos.delete(undo);
   }
 
   if (!isUnlocked(store)) {

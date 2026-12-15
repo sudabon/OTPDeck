@@ -1,3 +1,4 @@
+import { settingRanges } from '../core/settingsInput';
 import type { StorageArea } from './adapter';
 
 export interface Settings {
@@ -16,8 +17,11 @@ export const DEFAULT_SETTINGS: Settings = {
   levelLabels: ['サービス', '環境', 'ロール'],
 };
 
-function integer(value: unknown, min: number, fallback: number): number {
-  return typeof value === 'number' && Number.isInteger(value) && value >= min ? value : fallback;
+function integer(key: keyof typeof settingRanges, value: unknown): number {
+  const [min, max] = settingRanges[key];
+  return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max
+    ? value
+    : DEFAULT_SETTINGS[key];
 }
 
 function isLabels(value: unknown): value is Settings['levelLabels'] {
@@ -35,17 +39,27 @@ export function sanitizeSettings(raw: unknown): Settings {
   >;
   const d = DEFAULT_SETTINGS;
   return {
-    autoLockMinutes: integer(s.autoLockMinutes, 1, d.autoLockMinutes),
+    autoLockMinutes: integer('autoLockMinutes', s.autoLockMinutes),
     lockOnScreenLock:
       typeof s.lockOnScreenLock === 'boolean' ? s.lockOnScreenLock : d.lockOnScreenLock,
-    clipboardClearSeconds: integer(s.clipboardClearSeconds, 0, d.clipboardClearSeconds),
-    showNextCodeWithinSeconds: integer(s.showNextCodeWithinSeconds, 0, d.showNextCodeWithinSeconds),
+    clipboardClearSeconds: integer('clipboardClearSeconds', s.clipboardClearSeconds),
+    showNextCodeWithinSeconds: integer('showNextCodeWithinSeconds', s.showNextCodeWithinSeconds),
     levelLabels: [...(isLabels(s.levelLabels) ? s.levelLabels : d.levelLabels)],
   };
 }
 
 export async function getSettings(local: StorageArea = chrome.storage.local): Promise<Settings> {
   return sanitizeSettings((await local.get('settings')).settings);
+}
+
+export async function getCopySettings(local: StorageArea): Promise<Settings> {
+  const { settings } = await local.get('settings');
+  const result = sanitizeSettings(settings);
+  // 旧版の範囲外の値を、利用者が明示的に消去を無効にした設定と区別する。
+  const delay = (settings as Partial<Settings> | null)?.clipboardClearSeconds;
+  if (delay !== undefined && delay !== result.clipboardClearSeconds)
+    throw new RangeError('Invalid clipboard delay');
+  return result;
 }
 
 export async function updateSettings(

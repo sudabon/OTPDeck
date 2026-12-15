@@ -6,6 +6,7 @@ import {
   getRowIdByName,
   getVaultRev,
   setEditMode,
+  waitForVaultWrites,
 } from './editHelpers';
 
 test.describe('DnD 並べ替え・別階層移動・無効ドロップ先・自動展開・キーボードドラッグ (6.1, 6.3–6.6)', () => {
@@ -244,7 +245,8 @@ test.describe('DnD 並べ替え・別階層移動・無効ドロップ先・自�
 
     // 離しても移動されず rev が変わらない
     await panel.mouse.up();
-    await panel.waitForTimeout(200);
+    await expect(panel.getByTestId('drag-overlay')).toHaveCount(0);
+    await waitForVaultWrites(panel);
     expect(await getVaultRev(sw)).toBe(revBefore);
 
     // 11.2 (2) 移動先選択ダイアログ（FolderPicker）でも不正な移動先が理由付きで無効になる

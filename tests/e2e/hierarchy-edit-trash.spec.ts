@@ -11,6 +11,7 @@ import {
   getFolderListNames,
   getRowIdByName,
   setEditMode,
+  waitForVaultWrites,
 } from './editHelpers';
 
 const extensionDir = resolve(import.meta.dirname, '../../.output/chrome-mv3-e2e');
@@ -240,7 +241,7 @@ test.describe('名前変更・まとめる・フォルダ解除・環境タグ�
     await panel.getByRole('button', { name: '戻る' }).click();
     await setEditMode(panel, true);
     await panel.keyboard.press(UNDO_SHORTCUT);
-    await panel.waitForTimeout(300);
+    await waitForVaultWrites(panel);
     await expect(panel.getByTestId(`entry-row-${e1}`)).toHaveCount(0);
     await expect(panel.getByTestId(`entry-row-${e2}`)).toHaveCount(0);
   });

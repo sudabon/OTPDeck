@@ -8,7 +8,9 @@ afterEach(() => vi.unstubAllGlobals());
 
 function startWorker(options: { existingAlarm?: boolean } = {}) {
   const local = fakeStorage();
-  const session = fakeStorage();
+  const session = Object.assign(fakeStorage(), {
+    getBytesInUse: vi.fn(async (key: string): Promise<number> => (key in session.values ? 4 : 0)),
+  });
   session.values.lastActivityAt = 1;
   const onStateChanged = { addListener: vi.fn() };
   const onMessage = { addListener: vi.fn() };
@@ -90,6 +92,27 @@ test('自拡張のパネルからだけ操作通知を受け付け、既存ア�
 });
 
 const tab = { id: 3, windowId: 7, title: 'Login' } as chrome.tabs.Tab;
+
+test('パネルが閉じているときも自拡張のオフスクリーン文書の失敗だけを残す', async () => {
+  const { message, origin, session } = startWorker();
+  const failure = { type: 'CLIPBOARD_CLEAR_FAILED' };
+  const url = origin + '/offscreen.html#s=30';
+  message(failure, { id: 'other', url });
+  message(failure, { id: 'self', url: origin + '/sidepanel.html' });
+  expect(session.set).not.toHaveBeenCalled();
+  message(failure, { id: 'self', url });
+  expect(session.set).toHaveBeenCalledExactlyOnceWith({ clipboardClearFailed: true });
+});
+
+test('操作時刻が欠けて鍵が残っていたら、鍵を読み出さずロックする', async () => {
+  const { session, alarm, sendMessage } = startWorker();
+  delete session.values.lastActivityAt;
+  session.values.dek = 'AAAA';
+  alarm({ name: 'autolock' });
+  await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledWith({ type: 'VAULT_LOCKED' }));
+  expect(session.get).toHaveBeenCalledExactlyOnceWith('lastActivityAt');
+  expect(session.values.dek).toBeUndefined();
+});
 
 test('start-qr-capture は await より前にサイドパネルを開いてから注入する', async () => {
   const { qr } = startWorker();

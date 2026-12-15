@@ -24,7 +24,13 @@ describe('redact', () => {
     );
   });
 
-  test('数字が 6〜8 桁連続する場合に限ってコードとして伏せる', () => {
+  test('移行 URI と区切り付きのコードを伏せる', () => {
+    expect(redact('otpauth-migration://offline?data=private 123 456 1234 567 1234 5678')).toBe(
+      [mask, mask, mask, mask].join(' '),
+    );
+  });
+
+  test('連続した数字は 6〜8 桁をコードとして伏せる', () => {
     expect(redact('123456 a1234567b 12345678')).toBe(`${mask} a${mask}b ${mask}`);
     expect(redact('12345 123456789 01234567890123456789')).toBe(
       '12345 123456789 01234567890123456789',

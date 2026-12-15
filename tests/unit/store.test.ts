@@ -176,6 +176,26 @@ test('自拡張のオフスクリーン文書からだけクリップボード�
   disconnect();
 });
 
+test.each([true, false])(
+  '閉じていた間の消去失敗を次回起動時に一度だけ表示する（ロック中 %s）',
+  async (locked) => {
+    const { panel, session } = fixture();
+    const first = panel();
+    await first.setup(password);
+    if (locked) await first.lockNow();
+    await session.set({ clipboardClearFailed: true });
+    const next = panel();
+    await next.initialize();
+    const warning = (store: typeof next) =>
+      locked ? store.getSnapshot().notice : store.browse.getState().toast?.message;
+    expect(warning(next)).toContain('自動消去に失敗');
+    expect(session.values.clipboardClearFailed).toBeUndefined();
+    const last = panel();
+    await last.initialize();
+    expect(warning(last)).toBeFalsy();
+  },
+);
+
 test('起動時の読み込み中にロックが届いても loading に残らない', async () => {
   const { panel, messages } = fixture();
   const a = panel();
@@ -225,7 +245,7 @@ test('パスワード解除の途中でロックされた場合、DEK を sessio
   await a.lockNow();
   session.set.mockClear();
 
-  // 1) 復号中（saveSession 呼び出し前）にロックが届いた場合（store.ts:1046）
+  // 1) 復号中（saveSession 呼び出し前）にロックが届いた場合
   const origGet = local.get.getMockImplementation()!;
   local.get.mockImplementationOnce(async (key) => {
     const res = await origGet(key);
@@ -237,7 +257,7 @@ test('パスワード解除の途中でロックされた場合、DEK を sessio
   expect(session.values.dek).toBeUndefined();
   expect(a.getSnapshot().status).toBe('locked');
 
-  // 2) saveSession のロック待ち中にロックが届いた場合（store.ts:1047, 1051）
+  // 2) saveSession のロック待ち中にロックが届いた場合
   const baseLock = fakeLock();
   let releaseSessionLock!: () => void;
   const sessionLockHeld = new Promise<void>((resolve) => {

@@ -44,6 +44,26 @@ async function setup() {
   return { ...harness, user, getAll, create, save, open };
 }
 
+test.each(['追加', 'メニュー'])('%s を開いて上下キーで項目を循環する', async (label) => {
+  const { user } = await setup();
+  await user.click(button(label));
+  const items = screen.getAllByRole('menuitem');
+  await user.keyboard('{ArrowDown}');
+  expect(document.activeElement).toBe(items[0]);
+  await user.keyboard('{ArrowUp}');
+  expect(document.activeElement).toBe(items.at(-1));
+  await user.keyboard('{ArrowDown}{Escape}');
+  expect(document.activeElement).toBe(button(label));
+});
+
+test('設定画面でも自動消去に失敗したことを表示する', async () => {
+  const { open, session } = await setup();
+  await open();
+  await act(() => session.set({ clipboardClearFailed: true }));
+  expect(screen.getByTestId('toast').textContent).toContain('手動で消去してください');
+  expect(session.values.clipboardClearFailed).toBeUndefined();
+});
+
 test('開くと保存済みの値が入り、戻ると元の階層に戻る', async () => {
   const { user, open, local } = await setup();
   await user.click(button('サービスA を開く'));
@@ -129,7 +149,7 @@ test('不正な値を保存せず欄とエラーを関連付ける。修正と�
   expect(field(/クリップボード/).value).toBe('10');
 });
 
-test('外部変更は下書き以外に反映し、既存の範囲外の値は編集するまで許容する', async () => {
+test('外部変更は下書き以外に反映し、範囲外の値には既定値を使う', async () => {
   const { user, open, local, save } = await setup();
   await open();
   await user.clear(field(/2段目/));
@@ -137,7 +157,8 @@ test('外部変更は下書き以外に反映し、既存の範囲外の値は�
   await act(() => local.set({ settings: { autoLockMinutes: 2000, levelLabels: ['a', 'b', 'c'] } }));
   expect(field(/2段目/).value).toBe('編集中');
   expect(field(/1段目/).value).toBe('a');
-  expect(field(/自動ロックまで/).value).toBe('2000');
+  expect(field(/自動ロックまで/).value).toBe('15');
+  expect(save).not.toHaveBeenCalled();
   await user.click(field(/自動ロックまで/));
   await user.tab();
   expect(screen.queryByRole('alert')).toBeNull();

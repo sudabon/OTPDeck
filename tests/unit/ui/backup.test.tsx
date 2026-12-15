@@ -2,7 +2,8 @@
 import { act, cleanup, fireEvent, render, screen, within, waitFor } from '@testing-library/react';
 import { afterEach, test, expect, vi } from 'vitest';
 import { createSmallVault } from '../../fixtures/vaults';
-import { createFolder, trash } from '../../../src/core/tree';
+import { checkInvariants, createFolder, folderDepth, trash } from '../../../src/core/tree';
+import { ROOT_ID, type FolderNode } from '../../../src/core/types';
 import { buildUriList } from '../../../src/core/uriList';
 import { encryptBackup } from '../../../src/crypto/backupCrypto';
 import { Panel } from '../../../src/ui/screens/Panel';
@@ -41,10 +42,8 @@ async function setup() {
   open();
   return { ...h, save };
 }
-async function load(v = backup, p = password, invalid = false) {
-  const text = invalid
-    ? '{}'
-    : JSON.stringify(await encryptBackup(v, password, { iterations: 1000 }));
+async function load(v = backup, p = password, fileText?: string) {
+  const text = fileText ?? JSON.stringify(await encryptBackup(v, password, { iterations: 1000 }));
   fireEvent.change(screen.getByLabelText('バックアップファイル'), {
     target: { files: [{ text: async () => text }] },
   });
@@ -82,8 +81,10 @@ test('復号失敗、形式、内容エラーでは書き込まない', async ()
   click('バックアップから復元');
   await load(backup, 'bad');
   expect(screen.getByText('パスワードが違うか、ファイルが壊れています')).toBeTruthy();
-  await load(backup, password, true);
+  await load(backup, password, '{}');
   expect(screen.getByText('TOTP Tree のバックアップファイルではありません')).toBeTruthy();
+  await load(backup, password, '{"format":"totp-tree-backup","version":2}');
+  expect(screen.getByText(/このバックアップのバージョンには対応していません/)).toBeTruthy();
   await load({ ...backup, nodes: {} });
   expect(screen.getByText('バックアップの内容を読み込めませんでした')).toBeTruthy();
   expect(mutate).not.toHaveBeenCalled();
@@ -107,7 +108,7 @@ test('置き換えの中止・承認、鍵とゴミ箱、undo', async () => {
   expect(local.values.vault).toMatchObject({ kdf: before.kdf, wrappedKey: before.wrappedKey });
 });
 test.each([false, true])('追加 深さ超過 %s', async (deep) => {
-  const { store } = await setup();
+  const { store, local } = await setup();
   const r = createFolder(backup, ids.prod, 'third');
   if (!r.ok) throw Error();
   click('バックアップから復元');
@@ -115,7 +116,32 @@ test.each([false, true])('追加 深さ超過 %s', async (deep) => {
   fireEvent.click(within(screen.getByRole('dialog')).getByText('追加'));
   if (deep) {
     await screen.findByText(/このバックアップには3段目/);
+    click('キャンセル');
+    expect(local.set).not.toHaveBeenCalled();
     expect(store.getSnapshot().vault).toEqual(vault);
+    fireEvent.click(within(screen.getByRole('dialog')).getByText('追加'));
+    click('ホーム直下に追加');
+    await screen.findByText(/件のエントリをホーム直下に追加しました/);
+    expect(local.set).toHaveBeenCalledOnce();
+    const next = store.getSnapshot().vault!;
+    expect(checkInvariants(next)).toEqual([]);
+    expect(store.browse.getState().currentFolderId).toBe(ROOT_ID);
+    const original = (vault.nodes[ROOT_ID] as FolderNode).children;
+    const source = (r.value.nodes[ROOT_ID] as FolderNode).children;
+    const merged = (next.nodes[ROOT_ID] as FolderNode).children;
+    expect(merged.slice(0, original.length)).toEqual(original);
+    const added = merged.slice(original.length);
+    expect(added.map((id) => next.nodes[id]!.name)).toEqual(
+      source.map((id) => r.value.nodes[id]!.name),
+    );
+    for (const id of added) expect(vault.nodes[id]).toBeUndefined();
+    for (const [id, node] of Object.entries(vault.nodes)) {
+      if (id !== ROOT_ID) expect(next.nodes[id]).toEqual(node);
+    }
+    const third = Object.values(next.nodes).find((n) => n.name === 'third')!;
+    expect(folderDepth(next, third.id)).toBe(3);
+    expect(next.nodes[third.parentId!]).toMatchObject({ envTag: 'prod' });
+    expect(Object.values(next.nodes).filter((node) => node.deletedAt !== undefined)).toEqual([]);
   } else {
     await screen.findByText(/件のエントリを「復元/);
     expect(store.getSnapshot().vault!.nodes[store.browse.getState().currentFolderId]?.name).toMatch(

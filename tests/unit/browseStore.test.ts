@@ -194,6 +194,20 @@ describe('VAULT_LOCKED によるクリーンアップと最終使用時刻のデ
     expect(store.browse.getState().recentSnapshot[0]).toBe(ids.prodAdmin);
   });
 
+  test('最終使用時刻の保存が停止しても手動ロックは進む', async () => {
+    const { store, session } = createFixture();
+    await store.setup('password1234');
+    vi.useFakeTimers();
+    const mutate = vi.spyOn(store.repo, 'mutate').mockImplementation(() => new Promise(() => {}));
+    store.recordLastUsed('id', 1000);
+    const locking = store.lockNow();
+    expect(mutate).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(store.getSnapshot().status).toBe('locked');
+    expect(session.values.dek).toBeUndefined();
+    await locking;
+  });
+
   test('保存済みの lastUsedAt より古い値は上書きしない', async () => {
     const { store } = createFixture();
     await store.setup('password1234');

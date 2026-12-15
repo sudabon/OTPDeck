@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { createVaultBlob, verifyVaultPassword } from '../../../src/crypto/vaultCrypto';
-import { createEmptyVault, createFolder, addEntry } from '../../../src/core/tree';
+import { createEmptyVault, createFolder, addEntry, trash } from '../../../src/core/tree';
 import {
   ROOT_ID,
   type FolderNode,
@@ -60,6 +60,11 @@ describe('ゴミ箱・削除・完全削除・元に戻す (8.1–8.5, 9.2)', ()
     expect(multiConfirm.textContent).toContain(
       '2 項目をゴミ箱に移動しますか？ エントリ 3 件が含まれます',
     );
+    // 確認中に他のウィンドウで1件が削除されても、残りの項目は削除できる。
+    await act(async () => {
+      await store.repo.mutate((v) => trash(v, [ids.personal]));
+    });
+    expect(multiConfirm.textContent).toContain('『サービスA』');
     await user.click(within(multiConfirm).getByRole('button', { name: 'ゴミ箱に移動' }));
 
     await waitFor(() => {

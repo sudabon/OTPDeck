@@ -1,10 +1,22 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { logger } from '../../src/logging/logger';
+import { logger, reactErrorHandlers } from '../../src/logging/logger';
 
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
 });
+
+test.each(['onCaughtError', 'onUncaughtError', 'onRecoverableError'] as const)(
+  'React の %s はマスクしたエラーだけを記録する',
+  (handler) => {
+    const output = vi.spyOn(console, 'error').mockImplementation(() => {});
+    reactErrorHandlers[handler](new Error('otpauth://totp/alice?secret=short'));
+    expect(output).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ message: '[REDACTED]' }),
+    );
+    expect(JSON.stringify(output.mock.calls)).not.toMatch(/short|otpauth|alice/);
+  },
+);
 
 test.each(['debug', 'info', 'warn', 'error'] as const)(
   '%s はすべての引数を伏せて出力する',

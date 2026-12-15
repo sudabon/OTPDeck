@@ -17,7 +17,7 @@ export const VIEWPORT = { width: 1280, height: 720 };
 export interface E2EOptions {
   /** デバイスピクセル比。起動引数 --force-device-scale-factor で与える。 */
   dpr: number;
-  auditClipboard: boolean;
+  auditClipboard: boolean | 'fail';
 }
 
 interface Fixtures {
@@ -46,6 +46,7 @@ export const test = base.extend<Fixtures & E2EOptions>({
       writeFileSync(
         join(dir, 'audit.js'),
         `
+        ${auditClipboard === 'fail' ? 'document.execCommand = () => false;' : ''}
         const channel = new BroadcastChannel('clipboard-audit');
         chrome.runtime.onMessage.addListener(message => { channel.postMessage({message}); });
         window.addEventListener('copy', e => {

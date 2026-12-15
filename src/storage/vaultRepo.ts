@@ -1,4 +1,5 @@
-import { assertInvariants, createEmptyVault } from '../core/tree';
+import { parseVault } from '../core/parseVault';
+import { createEmptyVault } from '../core/tree';
 import type { Result, TreeError, Vault } from '../core/types';
 import { DEFAULT_KDF_ITERATIONS } from '../crypto/kdf';
 import {
@@ -13,8 +14,12 @@ import {
 } from '../crypto/vaultCrypto';
 import { withWebLock, type StorageArea, type StorageListener, type WithLock } from './adapter';
 
-export class AlreadyExistsError extends Error {}
-export class LockedError extends Error {}
+export class AlreadyExistsError extends Error {
+  override name = 'AlreadyExistsError';
+}
+export class LockedError extends Error {
+  override name = 'LockedError';
+}
 
 export const VAULT_LOCK = 'totp-tree-vault';
 
@@ -90,8 +95,8 @@ export function createVaultRepo(
         if (getState().rev !== blob.rev) update(vault, blob.rev);
         return next;
       }
-      if (next.value.schemaVersion !== 1) throw new CorruptedVaultError();
-      assertInvariants(next.value);
+      // 次回の解除時に読み込めない変更で、保存済みのボールトを上書きしない。
+      if (!parseVault(next.value)) throw new CorruptedVaultError('Invalid vault mutation');
       const data = await encryptVaultData(next.value, dek);
       await commit({ ...blob, data }, next.value, dek);
       return next;

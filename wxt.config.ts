@@ -24,9 +24,7 @@ export default defineConfig({
       'offscreen',
     ],
     optional_host_permissions: ['<all_urls>'],
-    // E2E ではショートカットの activeTab を付与できないため、テスト用のローカルサーバーを許可する。
-    // captureVisibleTab は <all_urls> か activeTab でしか通らないので <all_urls> も足す（tasks 8.3）。
-    // 本番ビルド（mode production）の manifest は変えない。
+    // E2E ではテストからの起動に activeTab が付かないため、撮影用のホスト権限を事前に与える。
     ...(mode === 'e2e' && { host_permissions: ['http://localhost/*', '<all_urls>'] }),
     action: { default_title: 'TOTP Tree' },
     commands: {

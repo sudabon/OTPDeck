@@ -2,14 +2,14 @@ const MASK = '[REDACTED]';
 
 function redactString(value: string): string {
   return value
-    .replace(/otpauth:\/\/[^\s"'`]+/gi, MASK)
+    .replace(/otpauth(?:-migration)?:\/\/[^\s"'`]+/gi, MASK)
     .replace(/data:image\/[^\s"'`]+/gi, MASK)
     .replace(/[A-Z2-7]{16,}=*/g, MASK)
     .replace(
       /(?<![A-Za-z0-9])(?:[A-Z2-7]{4}(?:[ -][A-Z2-7]{4}){3,}|(?=[a-z2-7 -]*[2-7])[a-z2-7]{4}(?:[ -][a-z2-7]{4}){3,}|(?=[a-z2-7]*[2-7])(?=[a-z2-7]*[a-z])[a-z2-7]{16,})=*(?![A-Za-z0-9])/g,
       MASK,
     )
-    .replace(/(?<!\d)\d{6,8}(?!\d)/g, MASK);
+    .replace(/(?<!\d)(?:\d{6,8}|\d{3,4} \d{3,4})(?!\d)/g, MASK);
 }
 
 const sensitiveName = /secret|password|passphrase|otpauth|uri|url|image|dek|kek|(?:code|key)$/i;

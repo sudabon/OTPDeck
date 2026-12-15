@@ -194,6 +194,7 @@ test('URIをコピーするとクリップボード自動消去を予約し、�
   await local.set({ settings: { clipboardClearSeconds: 15 } });
   const schedule = vi.spyOn(clear, 'scheduleClipboardClear').mockResolvedValueOnce(undefined);
   await auth();
+  expect(screen.getByText(/URIにはシークレットが含まれます/)).toBeTruthy();
 
   await act(async () => {
     click('URIをコピー');
