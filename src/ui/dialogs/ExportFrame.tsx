@@ -1,6 +1,7 @@
 import { Modal } from './Modal';
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
-import type { PanelStore } from '../store';
+import { logger } from '../../logging/logger';
+import { LOCK_FAILED_MESSAGE, type PanelStore } from '../store';
 import { useInitialFocus } from '../focus';
 import styles from './ExportFrame.module.css';
 export function ExportFrame({
@@ -13,7 +14,7 @@ export function ExportFrame({
   store: PanelStore;
   title: string;
   children: ReactNode;
-  close: () => void;
+  close: () => boolean | void;
   /** バックアップのように画面として開くときだけ、画面の初期フォーカス（最初の入力欄）を当てる。
    * QRエクスポートは Modal の「最初の操作対象」に任せ、← → を入力欄に奪わせない。 */
   screen?: boolean;
@@ -33,7 +34,22 @@ export function ExportFrame({
       <section ref={screenRef} className={styles.frame}>
         <header>
           <strong>{title}</strong>
-          <button onClick={() => void store.lockNow().catch(() => {})}>ロック</button>
+          <button
+            onClick={() =>
+              void store.lockNow().catch((error) => {
+                logger.error(error);
+                if (store.getSnapshot().status === 'unlocked') {
+                  store.browse.getState().showToast({
+                    message: LOCK_FAILED_MESSAGE,
+                    tone: 'error',
+                    durationMs: 4000,
+                  });
+                }
+              })
+            }
+          >
+            ロック
+          </button>
           <button onClick={close}>閉じる</button>
         </header>
         {children}

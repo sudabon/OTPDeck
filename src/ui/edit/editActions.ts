@@ -1,8 +1,10 @@
 import type { NodeId, Result, TreeError, Vault } from '../../core/types';
+import { logger } from '../../logging/logger';
 import { LockedError, type Mutation } from '../../storage/vaultRepo';
 import type { BrowseStore } from '../store';
 import {
   DUPLICATE_MOVE_SUFFIX,
+  EDIT_SAVE_FAILED_MESSAGE,
   EDIT_SUCCESS_MESSAGES,
   EDIT_TOAST_DURATION_MS,
   OUTDATED_UNDO_MESSAGE,
@@ -17,6 +19,11 @@ export interface EditStoreDeps {
     mutate: <E = TreeError>(op: Mutation<E>) => Promise<Result<Vault, E>>;
   };
   browse: BrowseStore;
+  getSnapshot?: () => { status: string };
+}
+
+function isUnlocked(store: EditStoreDeps): boolean {
+  return !store.getSnapshot || store.getSnapshot().status === 'unlocked';
 }
 
 export interface RunEditOptions {
@@ -100,7 +107,19 @@ export async function runEdit(
     if (error instanceof LockedError) {
       return null;
     }
-    throw error;
+    logger.error(error);
+    if (!options.silentOnError && isUnlocked(store)) {
+      store.browse.getState().showToast({
+        message: EDIT_SAVE_FAILED_MESSAGE,
+        tone: 'error',
+        durationMs: 4000,
+      });
+    }
+    return null;
+  }
+
+  if (!isUnlocked(store)) {
+    return null;
   }
 
   const browse = store.browse.getState();
@@ -152,7 +171,9 @@ export async function runEdit(
 
 export async function runUndo(
   store: EditStoreDeps,
-): Promise<{ ok: true; value: Vault } | { ok: false; code: 'EMPTY' | 'OUTDATED' | 'LOCKED' }> {
+): Promise<
+  { ok: true; value: Vault } | { ok: false; code: 'EMPTY' | 'OUTDATED' | 'LOCKED' | 'FAILED' }
+> {
   const browse = store.browse.getState();
   const undo = browse.edit.undo;
   if (!undo) {
@@ -171,7 +192,19 @@ export async function runUndo(
     if (error instanceof LockedError) {
       return { ok: false, code: 'LOCKED' };
     }
-    throw error;
+    logger.error(error);
+    if (isUnlocked(store)) {
+      store.browse.getState().showToast({
+        message: EDIT_SAVE_FAILED_MESSAGE,
+        tone: 'error',
+        durationMs: 4000,
+      });
+    }
+    return { ok: false, code: 'FAILED' };
+  }
+
+  if (!isUnlocked(store)) {
+    return { ok: false, code: 'LOCKED' };
   }
 
   store.browse.getState().clearUndo();

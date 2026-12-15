@@ -3,7 +3,13 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { createVaultBlob, verifyVaultPassword } from '../../../src/crypto/vaultCrypto';
 import { createEmptyVault, createFolder, addEntry } from '../../../src/core/tree';
-import { ROOT_ID, type FolderNode, type Result, type TreeError, type Vault } from '../../../src/core/types';
+import {
+  ROOT_ID,
+  type FolderNode,
+  type Result,
+  type TreeError,
+  type Vault,
+} from '../../../src/core/types';
 import { PasswordPromptDialog } from '../../../src/ui/dialogs/PasswordPromptDialog';
 import { Panel } from '../../../src/ui/screens/Panel';
 import { createBrowseStore } from '../../../src/ui/store';
@@ -45,7 +51,9 @@ describe('ゴミ箱・削除・完全削除・元に戻す (8.1–8.5, 9.2)', ()
     await user.click(screen.getByRole('button', { name: '編集モード' }));
     await user.click(screen.getByTestId(`select-${ids.serviceA}`));
     await user.click(screen.getByTestId(`select-${ids.personal}`));
-    await user.click(within(screen.getByTestId('selection-action-bar')).getByRole('button', { name: '削除' }));
+    await user.click(
+      within(screen.getByTestId('selection-action-bar')).getByRole('button', { name: '削除' }),
+    );
 
     const multiConfirm = screen.getByRole('alertdialog', { name: 'ゴミ箱に移動' });
     expect(multiConfirm.textContent).toContain(
@@ -75,7 +83,10 @@ describe('ゴミ箱・削除・完全削除・元に戻す (8.1–8.5, 9.2)', ()
       addEntry(
         v,
         'tr-2',
-        { name: 'admin', otp: { secret: generateBase32Secret(1), algorithm: 'SHA1', digits: 6, period: 30 } },
+        {
+          name: 'admin',
+          otp: { secret: generateBase32Secret(1), algorithm: 'SHA1', digits: 6, period: 30 },
+        },
         undefined,
         ctx(),
       ),
@@ -85,7 +96,10 @@ describe('ゴミ箱・削除・完全削除・元に戻す (8.1–8.5, 9.2)', ()
       addEntry(
         v,
         'tr-4',
-        { name: 'sub-entry', otp: { secret: generateBase32Secret(2), algorithm: 'SHA1', digits: 6, period: 30 } },
+        {
+          name: 'sub-entry',
+          otp: { secret: generateBase32Secret(2), algorithm: 'SHA1', digits: 6, period: 30 },
+        },
         undefined,
         ctx(),
       ),
@@ -99,9 +113,9 @@ describe('ゴミ箱・削除・完全削除・元に戻す (8.1–8.5, 9.2)', ()
     await user.click(screen.getByRole('button', { name: 'メニュー' }));
     await user.click(screen.getByRole('menuitem', { name: 'ゴミ箱' }));
     expect(screen.getByTestId('trash-empty').textContent).toBe('ゴミ箱は空です');
-    expect((screen.getByRole('button', { name: 'ゴミ箱を空にする' }) as HTMLButtonElement).disabled).toBe(
-      true,
-    );
+    expect(
+      (screen.getByRole('button', { name: 'ゴミ箱を空にする' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
     await user.click(screen.getByRole('button', { name: '戻る' }));
 
     // 先に admin (tr-3) をゴミ箱へ、次に サービスC (tr-4) をゴミ箱へ

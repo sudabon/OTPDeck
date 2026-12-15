@@ -187,3 +187,72 @@ test('セットアップの保存とロックが重なった場合は解除せ�
   expect(Object.keys(session.values)).toEqual([]);
   expect(a.getSnapshot().status).toBe('locked');
 });
+
+test('session.remove に失敗した場合、手動ロックは失敗として伝播し画面だけロック表示にしない', async () => {
+  const { panel, session } = fixture();
+  const a = panel();
+  await a.setup(password);
+  session.remove.mockRejectedValueOnce(new Error('session failure'));
+  await expect(a.lockNow()).rejects.toThrow('session failure');
+  expect(a.getSnapshot().status).toBe('unlocked');
+  expect(session.values.dek).toBeDefined();
+});
+
+test('パスワード解除の途中でロックされた場合、DEK を session に書き戻さずロック状態を保つ', async () => {
+  const { panel, local, session } = fixture();
+  const a = panel();
+  await a.setup(password);
+  await a.lockNow();
+  session.set.mockClear();
+
+  // 1) 復号中（saveSession 呼び出し前）にロックが届いた場合（store.ts:1046）
+  const origGet = local.get.getMockImplementation()!;
+  local.get.mockImplementationOnce(async (key) => {
+    const res = await origGet(key);
+    a.lockLocal();
+    return res;
+  });
+  await a.unlock(password);
+  expect(session.set).not.toHaveBeenCalled();
+  expect(session.values.dek).toBeUndefined();
+  expect(a.getSnapshot().status).toBe('locked');
+
+  // 2) saveSession のロック待ち中にロックが届いた場合（store.ts:1047, 1051）
+  const baseLock = fakeLock();
+  let releaseSessionLock!: () => void;
+  const sessionLockHeld = new Promise<void>((resolve) => {
+    releaseSessionLock = resolve;
+  });
+  let sessionLockAcquired!: () => void;
+  const waitingForSessionLock = new Promise<void>((resolve) => {
+    sessionLockAcquired = resolve;
+  });
+
+  const b = createPanelStore({
+    local,
+    session,
+    iterations: 1000,
+    withLock: (name, fn) => {
+      if (name === 'totp-tree-session') {
+        return baseLock(name, async () => {
+          sessionLockAcquired();
+          await sessionLockHeld;
+          return fn();
+        });
+      }
+      return baseLock(name, fn);
+    },
+  });
+  await b.initialize();
+  expect(b.getSnapshot().status).toBe('locked');
+
+  const unlocking = b.unlock(password);
+  await waitingForSessionLock;
+  b.lockLocal();
+  releaseSessionLock();
+  await unlocking;
+
+  expect(session.set).not.toHaveBeenCalled();
+  expect(session.values.dek).toBeUndefined();
+  expect(b.getSnapshot().status).toBe('locked');
+});

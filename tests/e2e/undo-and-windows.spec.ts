@@ -125,7 +125,9 @@ test.describe('元に戻す・他ウィンドウとの整合・交互編集 (9.1
     const revBeforeCopySave = await getVaultRev(sw);
     await panel.getByRole('button', { name: 'copiedB のコードをコピー' }).click();
     // 5秒のデバウンス保存が完了して rev が増えるまで待つ
-    await expect.poll(() => getVaultRev(sw), { timeout: 10_000 }).toBeGreaterThan(revBeforeCopySave);
+    await expect
+      .poll(() => getVaultRev(sw), { timeout: 10_000 })
+      .toBeGreaterThan(revBeforeCopySave);
 
     await setEditMode(panel, true);
     await panel.keyboard.press(UNDO_SHORTCUT);
@@ -177,7 +179,9 @@ test.describe('元に戻す・他ウィンドウとの整合・交互編集 (9.1
       'ほかの変更が保存されたため元に戻せません',
     );
     await expect(panel.getByTestId('folder-list')).toContainText('copiedB-tabB');
-    await expect(panel.getByTestId('folder-list').getByTestId(`entry-row-${copiedAId}`)).toHaveCount(0);
+    await expect(
+      panel.getByTestId('folder-list').getByTestId(`entry-row-${copiedAId}`),
+    ).toHaveCount(0);
   });
 
   test('10.1 & 10.2 & 10.3 他ウィンドウとの選択/ドラッグ整合・移動先削除のエラー表示・交互編集', async ({
@@ -251,7 +255,10 @@ test.describe('元に戻す・他ウィンドウとの整合・交互編集 (9.1
     await expect(panel.getByTestId(`folder-row-${targetDirId}`)).toHaveCount(0);
 
     const revBeforeConfirm = await getVaultRev(sw);
-    await tabB.getByRole('dialog', { name: 'フォルダを選択' }).getByRole('button', { name: '選択' }).click();
+    await tabB
+      .getByRole('dialog', { name: 'フォルダを選択' })
+      .getByRole('button', { name: '選択' })
+      .click();
     await expect(tabB.getByTestId('toast')).toContainText(
       '対象が見つかりません。他のウィンドウで変更された可能性があります',
     );
@@ -294,14 +301,17 @@ test.describe('元に戻す・他ウィンドウとの整合・交互編集 (9.1
     // (5) A: entryDel をゴミ箱から復元
     await panel.getByRole('button', { name: 'メニュー', exact: true }).click();
     await panel.getByRole('menuitem', { name: 'ゴミ箱' }).click();
-    await panel.getByTestId(`trash-row-${entryDelId}`).getByRole('button', { name: '復元' }).click();
+    await panel
+      .getByTestId(`trash-row-${entryDelId}`)
+      .getByRole('button', { name: '復元' })
+      .click();
     await panel.getByRole('button', { name: '戻る' }).click();
 
     // 両方のタブに全変更が残っていることを確認
     for (const p of [panel, tabB]) {
-      await expect.poll(() => getFolderListNames(p)).toEqual(
-        expect.arrayContaining(['boxA', 'entryY-renamed', 'folderZ', 'entryDel']),
-      );
+      await expect
+        .poll(() => getFolderListNames(p))
+        .toEqual(expect.arrayContaining(['boxA', 'entryY-renamed', 'folderZ', 'entryDel']));
       await expect(p.getByTestId(`folder-row-${boxAId}`).getByTestId('entry-count')).toHaveText(
         '1',
       );

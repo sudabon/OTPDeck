@@ -1,4 +1,4 @@
-import { createEmptyVault } from '../core/tree';
+import { assertInvariants, createEmptyVault } from '../core/tree';
 import type { Result, TreeError, Vault } from '../core/types';
 import { DEFAULT_KDF_ITERATIONS } from '../crypto/kdf';
 import {
@@ -90,6 +90,8 @@ export function createVaultRepo(
         if (getState().rev !== blob.rev) update(vault, blob.rev);
         return next;
       }
+      if (next.value.schemaVersion !== 1) throw new CorruptedVaultError();
+      assertInvariants(next.value);
       const data = await encryptVaultData(next.value, dek);
       await commit({ ...blob, data }, next.value, dek);
       return next;

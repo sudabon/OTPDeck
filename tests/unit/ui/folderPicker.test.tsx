@@ -207,7 +207,10 @@ describe('FolderPicker (8.1–8.4)', () => {
       addEntry(
         v,
         ROOT_ID,
-        { name: 'admin', otp: { secret: 'JBSWY3DPEHPK3PXP', algorithm: 'SHA1', digits: 6, period: 30 } },
+        {
+          name: 'admin',
+          otp: { secret: 'JBSWY3DPEHPK3PXP', algorithm: 'SHA1', digits: 6, period: 30 },
+        },
         undefined,
         ctx(),
       ),

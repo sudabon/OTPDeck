@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { totp } from '../../../src/core/totp';
+import { trash } from '../../../src/core/tree';
 import type { EntryNode } from '../../../src/core/types';
 import { Panel } from '../../../src/ui/screens/Panel';
 import { createSmallVault } from '../../fixtures/vaults';
@@ -220,6 +221,54 @@ describe('エントリ詳細の編集 (5.1–5.4)', () => {
     expect(screen.queryByTestId('entry-edit-dialog')).toBeNull();
     await store.unlock('password1234');
     expect((store.getSnapshot().vault!.nodes[ids.minimal] as EntryNode).note).toBeUndefined();
+
+    disconnect();
+  });
+
+  test('他ウィンドウで編集対象が削除されたら EntryEdit を閉じ overlayStack に残さない', async () => {
+    const { vault, ids } = createSmallVault();
+    const { store, setupUser, disconnect } = await createUnlockedHarness(vault);
+    const user = setupUser();
+    render(<Panel store={store} />);
+
+    await user.click(screen.getByTestId(`row-menu-button-${ids.personal}`));
+    await user.click(screen.getByRole('menuitem', { name: '詳細を編集' }));
+    expect(screen.getByTestId('entry-edit-dialog')).toBeTruthy();
+    expect(store.browse.getState().overlayStack.length).toBeGreaterThan(0);
+
+    await act(async () => {
+      await store.repo.mutate((v) => trash(v, [ids.personal]));
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('entry-edit-dialog')).toBeNull();
+      expect(store.browse.getState().overlayStack).toEqual([]);
+    });
+
+    disconnect();
+  });
+
+  test('WrapFolderDialog の表示中に選択対象が他ウィンドウで削除されても、再選択時に勝手に開き直さない', async () => {
+    const { vault, ids } = createSmallVault();
+    const { store, setupUser, disconnect } = await createUnlockedHarness(vault);
+    const user = setupUser();
+    render(<Panel store={store} />);
+
+    await user.click(screen.getByRole('button', { name: '編集モード' }));
+    await user.click(screen.getByRole('checkbox', { name: 'personal を選択' }));
+    await user.click(screen.getByRole('button', { name: 'まとめる' }));
+    expect(screen.getByTestId('wrap-folder-dialog')).toBeTruthy();
+
+    await act(async () => {
+      await store.repo.mutate((v) => trash(v, [ids.personal]));
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('wrap-folder-dialog')).toBeNull();
+    });
+
+    await user.click(screen.getByRole('checkbox', { name: 'minimal を選択' }));
+    expect(screen.queryByTestId('wrap-folder-dialog')).toBeNull();
 
     disconnect();
   });

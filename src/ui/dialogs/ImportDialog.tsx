@@ -18,6 +18,7 @@ import {
   type FolderChoice,
 } from '../../core/importDefaults';
 import { applyImport } from '../../core/importOp';
+import { parsePeriodInput } from '../../core/otpParams';
 import { secondsRemaining } from '../../core/totp';
 import { folderDepth, getPath } from '../../core/tree';
 import {
@@ -36,7 +37,6 @@ import styles from './ImportDialog.module.css';
 
 export const IMPORT_DIALOG_OVERLAY_ID = 'import-dialog';
 
-const POSITIVE_INT_RE = /^[1-9]\d*$/;
 const EMPTY_PATH: readonly string[] = [];
 const NOOP = () => {};
 
@@ -136,9 +136,9 @@ export function ImportDialog({ store, request }: ImportDialogProps) {
 
   const nowMs = useSyncExternalStore(store.clock.subscribe, () => store.clock.getState().nowMs);
 
-  const trimmedPeriod = periodText.trim();
-  const isPeriodValid = POSITIVE_INT_RE.test(trimmedPeriod);
-  const parsedPeriod = isPeriodValid ? Number(trimmedPeriod) : request.otp.period;
+  const validatedPeriod = parsePeriodInput(periodText);
+  const isPeriodValid = validatedPeriod !== null;
+  const parsedPeriod = validatedPeriod ?? request.otp.period;
 
   const previewOtp = useMemo<OtpParams>(
     () => ({

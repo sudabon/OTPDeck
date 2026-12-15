@@ -23,6 +23,7 @@ export const INVALID_MOVE_TARGET_MESSAGE = 'この場所には移動できませ
 export const INVALID_OPERATION_MESSAGE = 'この操作は実行できません';
 export const NOT_SAME_PARENT_MESSAGE = '同じ場所にある項目だけをまとめられます';
 export const OUTDATED_UNDO_MESSAGE = 'ほかの変更が保存されたため元に戻せません';
+export const EDIT_SAVE_FAILED_MESSAGE = '保存に失敗しました。もう一度お試しください';
 export const UNDO_SUCCESS_MESSAGE = '元に戻しました';
 export const DUPLICATE_MOVE_SUFFIX = '（移動先に同じ名前の項目があります）';
 export const RESTORE_FALLBACK_MESSAGE = '元の場所に戻せないため、ホームに復元しました';
@@ -49,10 +50,7 @@ export const EDIT_SUCCESS_MESSAGES: Readonly<Record<EditKind, string>> = {
   emptyTrash: 'ゴミ箱を空にしました',
 };
 
-export function treeErrorMessage(
-  code: TreeErrorCode | 'OUTDATED',
-  kind?: EditKind,
-): string {
+export function treeErrorMessage(code: TreeErrorCode | 'OUTDATED', kind?: EditKind): string {
   switch (code) {
     case 'NOT_FOUND':
       return NOT_FOUND_MESSAGE;

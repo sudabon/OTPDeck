@@ -4,6 +4,8 @@ import { afterEach, test, expect, vi } from 'vitest';
 import { createSmallVault } from '../../fixtures/vaults';
 import { addEntry, trash } from '../../../src/core/tree';
 import { Panel } from '../../../src/ui/screens/Panel';
+import { logger } from '../../../src/logging/logger';
+import * as clear from '../../../src/ui/clipboardClear';
 import * as download from '../../../src/ui/download';
 import * as qr from '../../../src/qr/render';
 import { createUnlockedHarness } from './helpers';
@@ -185,4 +187,26 @@ test.each(['large', 'print'])('印刷前の環境設定と容量検証 %s', asyn
   const reply = vi.fn();
   store.printJobs.receive(new URL(url).searchParams.get('job')!, { id: 'self', url }, reply);
   expect(reply.mock.calls[0]![0].job.items[0].account).toBe('prod / admin@example.com');
+});
+
+test('URIをコピーするとクリップボード自動消去を予約し、失敗時は警告を出す', async () => {
+  const { store, local } = await setup();
+  await local.set({ settings: { clipboardClearSeconds: 15 } });
+  const schedule = vi.spyOn(clear, 'scheduleClipboardClear').mockResolvedValueOnce(undefined);
+  await auth();
+
+  await act(async () => {
+    click('URIをコピー');
+  });
+  expect(schedule).toHaveBeenCalledExactlyOnceWith(15);
+  expect(store.browse.getState().toast?.message).toBe('URIをコピーしました');
+
+  schedule.mockRejectedValueOnce(new Error('offscreen failed'));
+  const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+  await act(async () => {
+    click('URIをコピー');
+  });
+  const warning = 'クリップボードの自動消去を予約できませんでした';
+  expect(warn).toHaveBeenCalledWith(warning);
+  expect(store.browse.getState().toast?.message).toBe('URIをコピーしました\n' + warning);
 });

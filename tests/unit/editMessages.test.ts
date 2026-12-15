@@ -97,8 +97,6 @@ describe('edit/messages (2.1)', () => {
       '元の場所に戻せないため、ホームに復元しました',
     );
     expect(formatPurgeTargetDescription('admin')).toBe('『admin』を完全に削除します');
-    expect(formatEmptyTrashTargetDescription(3)).toBe(
-      'ゴミ箱の 3 項目をすべて完全に削除します',
-    );
+    expect(formatEmptyTrashTargetDescription(3)).toBe('ゴミ箱の 3 項目をすべて完全に削除します');
   });
 });

@@ -156,6 +156,22 @@ test('保存失敗で rev も表示も進めない', async () => {
   expect(a.update).not.toHaveBeenCalled();
 });
 
+test('不変条件に違反するボールトは暗号化・保存せず拒否する', async () => {
+  const { a, local, blob } = await pair();
+  const before = { ...a.state };
+  local.set.mockClear();
+  await expect(
+    a.mutate((v) => ({
+      ok: true,
+      value: { ...v, nodes: {} },
+    })),
+  ).rejects.toThrow();
+  expect(local.set).not.toHaveBeenCalled();
+  expect(await a.readBlob()).toEqual(blob);
+  expect(a.state).toEqual(before);
+  expect(a.update).not.toHaveBeenCalled();
+});
+
 test('他方のパスワード変更後に古い状態で編集しても変更を巻き戻さない', async () => {
   const { a, b } = await pair();
   await a.changePassword(password, 'new password');

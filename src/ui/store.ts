@@ -56,6 +56,7 @@ export const LAST_USED_DEBOUNCE_MS = 5000;
 export const DEFAULT_TOAST_DURATION_MS = 2000;
 export const DEFAULT_HIGHLIGHT_DURATION_MS = 2000;
 export const QR_TOAST_DURATION_MS = 5000;
+export const LOCK_FAILED_MESSAGE = 'ロックに失敗しました。もう一度お試しください';
 
 export interface ImportRequest {
   otp: OtpParams;
@@ -91,7 +92,7 @@ export interface ShowToastOptions {
 
 export interface OverlayEntry {
   id: string;
-  onClose?: () => void;
+  onClose?: () => boolean | void;
 }
 
 export interface UndoSnapshot {
@@ -143,6 +144,7 @@ export interface BrowseState {
   activeImportScreen: ActiveImportScreen;
   manualOpenedAt: NodeId;
   pendingImport: ImportRequest | null;
+  pendingImportSeq: number;
   bulkImportResult: BulkParseResult | null;
   highlightedId: NodeId | null;
   trashOpen: boolean;
@@ -263,6 +265,7 @@ export function resolveNearestExistingFolder(
 
 export function createBrowseStore() {
   let toastSeq = 0;
+  let importSeq = 0;
   let highlightTimer: ReturnType<typeof setTimeout> | null = null;
 
   function cancelHighlightTimer() {
@@ -283,6 +286,7 @@ export function createBrowseStore() {
     activeImportScreen: 'none',
     manualOpenedAt: ROOT_ID,
     pendingImport: null,
+    pendingImportSeq: 0,
     bulkImportResult: null,
     highlightedId: null,
     qrExport: null,
@@ -520,8 +524,11 @@ export function createBrowseStore() {
       const stack = get().overlayStack;
       if (stack.length === 0) return false;
       const top = stack[stack.length - 1]!;
-      set({ overlayStack: stack.slice(0, -1) });
-      top.onClose?.();
+      if (top.onClose?.() === false) return false;
+      set((state) => {
+        if (!state.overlayStack.some((item) => item.id === top.id)) return state;
+        return { overlayStack: state.overlayStack.filter((item) => item.id !== top.id) };
+      });
       return true;
     },
 
@@ -582,7 +589,7 @@ export function createBrowseStore() {
     },
 
     startImport(request) {
-      set({ pendingImport: request });
+      set({ pendingImport: request, pendingImportSeq: ++importSeq });
     },
 
     clearPendingImport() {
@@ -981,11 +988,8 @@ export function createPanelStore({
     } catch {
       // 保存に失敗しても手動ロックは止めない。
     }
-    try {
-      await lockVault(session, notify, withLock);
-    } finally {
-      lockLocal();
-    }
+    await lockVault(session, notify, withLock);
+    lockLocal();
   }
 
   function failed(error: unknown) {

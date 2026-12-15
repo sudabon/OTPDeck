@@ -11,17 +11,12 @@ export interface TrashItem {
 }
 
 /**
- * ゴミ箱へ移した操作の対象になった項目（deletedAt を持ち、親が deletedAt を持たないノード）を
+ * ゴミ箱へ移した操作の対象になった項目（deletedAt を持つノード）を
  * deletedAt の新しい順で返す。
  */
 export function listTrashRoots(vault: Vault): TreeNode[] {
   return Object.values(vault.nodes)
-    .filter((node) => {
-      if (node.deletedAt === undefined) return false;
-      if (node.parentId === null) return true;
-      const parent = vault.nodes[node.parentId];
-      return !parent || parent.deletedAt === undefined;
-    })
+    .filter((node) => node.deletedAt !== undefined)
     .sort((a, b) => b.deletedAt! - a.deletedAt! || a.id.localeCompare(b.id));
 }
 

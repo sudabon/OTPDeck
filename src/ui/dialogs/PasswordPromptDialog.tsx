@@ -45,9 +45,8 @@ export function PasswordPromptDialog({
     browse.getState().pushOverlay({
       id: overlayId,
       onClose: () => {
-        if (!submittingRef.current) {
-          onCancelRef.current();
-        }
+        if (submittingRef.current) return false;
+        onCancelRef.current();
       },
     });
     return () => {

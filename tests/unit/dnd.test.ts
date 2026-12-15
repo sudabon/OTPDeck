@@ -36,7 +36,10 @@ describe('edit/dnd helpers (6.4, 6.6)', () => {
       addEntry(
         v,
         ROOT_ID,
-        { name: 'admin', otp: { secret: 'JBSWY3DPEHPK3PXP', algorithm: 'SHA1', digits: 6, period: 30 } },
+        {
+          name: 'admin',
+          otp: { secret: 'JBSWY3DPEHPK3PXP', algorithm: 'SHA1', digits: 6, period: 30 },
+        },
         undefined,
         ctx(),
       ),

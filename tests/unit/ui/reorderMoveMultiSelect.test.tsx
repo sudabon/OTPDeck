@@ -35,7 +35,9 @@ describe('Alt並べ替え・移動ダイアログ・複数選択・まとめる�
     const serviceABtnNormal = screen.getByRole('button', { name: 'サービスA を開く' });
     serviceABtnNormal.focus();
     await user.keyboard('{Alt>}{ArrowDown}{/Alt}');
-    expect((store.getSnapshot().vault!.nodes[ROOT_ID] as FolderNode).children[0]).toBe(ids.serviceA);
+    expect((store.getSnapshot().vault!.nodes[ROOT_ID] as FolderNode).children[0]).toBe(
+      ids.serviceA,
+    );
 
     // 編集モード ON
     await user.click(screen.getByRole('button', { name: '編集モード' }));
@@ -44,7 +46,9 @@ describe('Alt並べ替え・移動ダイアログ・複数選択・まとめる�
     const firstBtn = screen.getByRole('button', { name: 'サービスA' });
     firstBtn.focus();
     await user.keyboard('{Alt>}{ArrowUp}{/Alt}');
-    expect((store.getSnapshot().vault!.nodes[ROOT_ID] as FolderNode).children[0]).toBe(ids.serviceA);
+    expect((store.getSnapshot().vault!.nodes[ROOT_ID] as FolderNode).children[0]).toBe(
+      ids.serviceA,
+    );
     expect(screen.queryByTestId('toast')).toBeNull();
 
     // 2番目の行（サービスB）にフォーカスして Alt+↑ → 先頭へ移動しフォーカスがその行に残る
@@ -102,7 +106,10 @@ describe('Alt並べ替え・移動ダイアログ・複数選択・まとめる�
       addEntry(
         v,
         'ms-3',
-        { name: 'deep-entry', otp: { secret: generateBase32Secret(1), algorithm: 'SHA1', digits: 6, period: 30 } },
+        {
+          name: 'deep-entry',
+          otp: { secret: generateBase32Secret(1), algorithm: 'SHA1', digits: 6, period: 30 },
+        },
         undefined,
         ctx(),
       ),
@@ -112,7 +119,10 @@ describe('Alt並べ替え・移動ダイアログ・複数選択・まとめる�
         addEntry(
           v,
           ROOT_ID,
-          { name: `e${i}`, otp: { secret: generateBase32Secret(i + 1), algorithm: 'SHA1', digits: 6, period: 30 } },
+          {
+            name: `e${i}`,
+            otp: { secret: generateBase32Secret(i + 1), algorithm: 'SHA1', digits: 6, period: 30 },
+          },
           undefined,
           ctx(),
         ),
@@ -157,7 +167,9 @@ describe('Alt並べ替え・移動ダイアログ・複数選択・まとめる�
     // 2件選択してアクションバー「移動…」→ 元の表示順のまま F1 末尾へ移り選択解除
     await user.click(screen.getByTestId('select-ms-7'));
     await user.click(screen.getByTestId('select-ms-5'));
-    await user.click(within(screen.getByTestId('selection-action-bar')).getByRole('button', { name: '移動…' }));
+    await user.click(
+      within(screen.getByTestId('selection-action-bar')).getByRole('button', { name: '移動…' }),
+    );
     const picker = screen.getByRole('dialog', { name: 'フォルダを選択' });
     await user.click(within(picker).getByTestId('folder-picker-item-ms-1'));
     await user.click(within(picker).getByRole('button', { name: '選択' }));
@@ -174,7 +186,9 @@ describe('Alt並べ替え・移動ダイアログ・複数選択・まとめる�
     await user.click(screen.getByTestId('folder-open-ms-3'));
     await user.click(screen.getByTestId('select-ms-4'));
     const actionBar = screen.getByTestId('selection-action-bar');
-    const wrapBtn = within(actionBar).getByRole('button', { name: 'まとめる' }) as HTMLButtonElement;
+    const wrapBtn = within(actionBar).getByRole('button', {
+      name: 'まとめる',
+    }) as HTMLButtonElement;
     expect(wrapBtn.disabled).toBe(true);
     expect(within(actionBar).getByTestId('wrap-disabled-reason').textContent).toBe(
       '階層の上限(3段)を超えます',
@@ -193,7 +207,15 @@ describe('Alt並べ替え・移動ダイアログ・複数選択・まとめる�
         addEntry(
           v,
           'wd-1',
-          { name, otp: { secret: generateBase32Secret(seq + 1), algorithm: 'SHA1', digits: 6, period: 30 } },
+          {
+            name,
+            otp: {
+              secret: generateBase32Secret(seq + 1),
+              algorithm: 'SHA1',
+              digits: 6,
+              period: 30,
+            },
+          },
           undefined,
           ctx(),
         ),

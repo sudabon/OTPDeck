@@ -139,6 +139,21 @@ describe('ウィンドウの特定（5.1）', () => {
     await qr.handleMessage(captured(7), sw);
     expect(crop).not.toHaveBeenCalled();
   });
+
+  test('ウィンドウ ID の取得に一度失敗しても undefined を固定せず次回再取得する', async () => {
+    const getWindowId = vi
+      .fn<() => Promise<number | undefined>>()
+      .mockRejectedValueOnce(new Error('temporary'))
+      .mockResolvedValueOnce(7);
+    const { qr, crop, store } = await setup({ getWindowId });
+    // 起動時の取得失敗が確定するのを待つ
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(getWindowId).toHaveBeenCalledTimes(1);
+    await qr.handleMessage(captured(7), sw);
+    expect(crop).toHaveBeenCalledOnce();
+    expect(store.browse.getState().pendingImport).not.toBeNull();
+    expect(getWindowId).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe('ボタン経路（5.2）', () => {
@@ -179,6 +194,19 @@ describe('ボタン経路（5.2）', () => {
     await qr.startFromButton();
     expect(qr.ui.getState().notice).toBe(formatPermissionDeniedMessage('⌥⇧Q'));
     expect(send).not.toHaveBeenCalled();
+  });
+
+  test('開始メッセージの送信に失敗したら待ち表示を解除してエラー案内を出す', async () => {
+    const { qr } = await setup({
+      send: vi.fn(async () => {
+        throw new Error('worker unavailable');
+      }),
+    });
+    await qr.startFromButton();
+    expect(qr.ui.getState()).toMatchObject({
+      waiting: false,
+      notice: QR_CAPTURE_ERROR_MESSAGE,
+    });
   });
 });
 

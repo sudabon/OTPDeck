@@ -1,10 +1,6 @@
 import { IconButton } from '../components/IconButton';
 import { useMemo, useState, useSyncExternalStore } from 'react';
-import {
-  formatActiveFolderPath,
-  getTrashItems,
-  type TrashItem,
-} from '../../core/trashView';
+import { formatActiveFolderPath, getTrashItems, type TrashItem } from '../../core/trashView';
 import { emptyTrash, purge, restore } from '../../core/tree';
 import { Toast } from '../components/Toast';
 import { useInitialFocus } from '../focus';
@@ -24,9 +20,7 @@ export interface TrashProps {
   onBack: () => void;
 }
 
-type PendingPermanentAction =
-  | { kind: 'purge'; item: TrashItem }
-  | { kind: 'empty'; count: number };
+type PendingPermanentAction = { kind: 'purge'; item: TrashItem } | { kind: 'empty'; count: number };
 
 function formatDeletedAt(timestamp: number | undefined): string {
   if (timestamp === undefined) return '';
@@ -81,12 +75,7 @@ export function Trash({ store, onBack }: TrashProps) {
   return (
     <div ref={screenRef} className={styles.shell} data-testid="trash-screen">
       <header className={styles.header}>
-        <IconButton
-          type="button"
-          className={styles.backButton}
-          label="戻る"
-          onClick={onBack}
-        >
+        <IconButton type="button" className={styles.backButton} label="戻る" onClick={onBack}>
           ←
         </IconButton>
         <h1 className={styles.title}>ゴミ箱</h1>

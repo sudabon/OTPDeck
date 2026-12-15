@@ -220,7 +220,7 @@ PBKDF2の導出には環境により0.3〜1秒程度かかる想定なので、�
 
 ```json
 "content_security_policy": {
-  "extension_pages": "script-src 'self'; object-src 'self'; connect-src 'none'; img-src 'self' data: blob:"
+  "extension_pages": "default-src 'self'; script-src 'self'; object-src 'self'; connect-src 'none'; img-src 'self' data: blob:; base-uri 'none'; form-action 'none'; frame-src 'none'"
 }
 ```
 
@@ -634,7 +634,7 @@ export default defineConfig({
     ...(mode === 'production' && {
       content_security_policy: {
         extension_pages:
-          "script-src 'self'; object-src 'self'; connect-src 'none'; img-src 'self' data: blob:",
+          "default-src 'self'; script-src 'self'; object-src 'self'; connect-src 'none'; img-src 'self' data: blob:; base-uri 'none'; form-action 'none'; frame-src 'none'",
       },
     }),
   }),

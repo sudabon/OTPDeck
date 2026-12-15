@@ -104,3 +104,71 @@ test('不正な復号内容', async () => {
     expect(await read(await seal(v))).toEqual({ ok: false, error: 'INVALID_CONTENT' });
   }
 });
+
+test('不正な形のノード（共通・フォルダ・エントリ）を含むバックアップを拒否する', async () => {
+  const cases: Array<(v: typeof vault) => void> = [
+    // 共通フィールド不正（backupCrypto.ts:53）
+    (v) => {
+      (v.nodes.e as unknown as Record<string, unknown>).id = '';
+    },
+    (v) => {
+      (v.nodes.e as unknown as Record<string, unknown>).id = 'toString';
+    },
+    (v) => {
+      (v.nodes.e as unknown as Record<string, unknown>).name = 123;
+    },
+    (v) => {
+      (v.nodes.e as unknown as Record<string, unknown>).createdAt = null;
+    },
+    (v) => {
+      (v.nodes.e as unknown as Record<string, unknown>).updatedAt = 'invalid';
+    },
+    (v) => {
+      (v.nodes.e as unknown as Record<string, unknown>).deletedAt = 'invalid';
+    },
+    (v) => {
+      (v.nodes.e as unknown as Record<string, unknown>).parentId = 123;
+    },
+    (v) => {
+      (v.nodes.e as unknown as Record<string, unknown>).deletedFrom = 123;
+    },
+    // フォルダフィールド不正（backupCrypto.ts:60）
+    (v) => {
+      (v.nodes.f as unknown as Record<string, unknown>).children = 'not-an-array';
+    },
+    (v) => {
+      (v.nodes.f as unknown as Record<string, unknown>).children = [123];
+    },
+    (v) => {
+      (v.nodes.f as unknown as Record<string, unknown>).envTag = 'unknown';
+    },
+    // エントリフィールド不正（backupCrypto.ts:69）
+    (v) => {
+      (v.nodes.e as unknown as Record<string, unknown>).kind = 'unknown';
+    },
+    (v) => {
+      (v.nodes.e as unknown as Record<string, unknown>).issuer = 123;
+    },
+    (v) => {
+      (v.nodes.e as unknown as Record<string, unknown>).account = 123;
+    },
+    (v) => {
+      (v.nodes.e as unknown as Record<string, unknown>).note = 123;
+    },
+    (v) => {
+      (v.nodes.e as unknown as Record<string, unknown>).sourceOrigin = 123;
+    },
+    (v) => {
+      (v.nodes.e as unknown as Record<string, unknown>).lastUsedAt = 'not-a-number';
+    },
+    (v) => {
+      (v.nodes.e as unknown as { otp: { period: number } }).otp.period = 1e20;
+    },
+  ];
+
+  for (const mutate of cases) {
+    const v = structuredClone(vault);
+    mutate(v);
+    expect(await read(await seal(v))).toEqual({ ok: false, error: 'INVALID_CONTENT' });
+  }
+});

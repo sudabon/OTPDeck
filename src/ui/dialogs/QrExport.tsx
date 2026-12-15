@@ -13,6 +13,8 @@ import { buildOtpauth } from '../../core/otpauth';
 import { getPath, isOnTree } from '../../core/tree';
 import type { EntryNode, Vault } from '../../core/types';
 import { fitsQr, renderQrPng, renderQrSvg } from '../../qr/render';
+import { logger } from '../../logging/logger';
+import { scheduleClipboardClear } from '../clipboardClear';
 import { saveBlob } from '../download';
 import type { PanelStore, QrExportState } from '../store';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -223,11 +225,32 @@ function Viewer({ store, vault, state, close }: Props & { state: QrExportState }
           <button
             disabled={!current?.account}
             onClick={() => {
-              if (active())
-                void navigator.clipboard.writeText(uri).then(
-                  () => toast('URIをコピーしました'),
-                  () => toast('コピーできませんでした'),
-                );
+              if (!active()) return;
+              void (async () => {
+                const settings = await store.getSettings().catch(() => null);
+                if (!active()) return;
+                try {
+                  await navigator.clipboard.writeText(uri);
+                } catch {
+                  toast('コピーできませんでした');
+                  return;
+                }
+                const message = 'URIをコピーしました';
+                const toastId = active() ? store.browse.getState().showToast({ message }) : null;
+                if (settings?.clipboardClearSeconds !== 0) {
+                  try {
+                    if (!settings) throw new Error('Settings unavailable');
+                    await scheduleClipboardClear(settings.clipboardClearSeconds);
+                  } catch {
+                    const warning = 'クリップボードの自動消去を予約できませんでした';
+                    logger.warn(warning);
+                    const browse = store.browse.getState();
+                    if (toastId !== null && browse.toast?.id === toastId) {
+                      browse.showToast({ message: message + '\n' + warning, durationMs: 4000 });
+                    }
+                  }
+                }
+              })();
             }}
           >
             URIをコピー

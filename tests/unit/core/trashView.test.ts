@@ -26,7 +26,10 @@ describe('trashView (2.5)', () => {
       addEntry(
         v,
         't2',
-        { name: 'admin', otp: { secret: 'JBSWY3DPEHPK3PXP', algorithm: 'SHA1', digits: 6, period: 30 } },
+        {
+          name: 'admin',
+          otp: { secret: 'JBSWY3DPEHPK3PXP', algorithm: 'SHA1', digits: 6, period: 30 },
+        },
         undefined,
         ctx(1003),
       ),
@@ -37,7 +40,10 @@ describe('trashView (2.5)', () => {
       addEntry(
         v,
         't4',
-        { name: 'e1', otp: { secret: 'JBSWY3DPEHPK3PXP', algorithm: 'SHA1', digits: 6, period: 30 } },
+        {
+          name: 'e1',
+          otp: { secret: 'JBSWY3DPEHPK3PXP', algorithm: 'SHA1', digits: 6, period: 30 },
+        },
         undefined,
         ctx(1006),
       ),
@@ -46,7 +52,10 @@ describe('trashView (2.5)', () => {
       addEntry(
         v,
         't5',
-        { name: 'e2', otp: { secret: 'JBSWY3DPEHPK3PXP', algorithm: 'SHA1', digits: 6, period: 30 } },
+        {
+          name: 'e2',
+          otp: { secret: 'JBSWY3DPEHPK3PXP', algorithm: 'SHA1', digits: 6, period: 30 },
+        },
         undefined,
         ctx(1007),
       ),
@@ -56,16 +65,8 @@ describe('trashView (2.5)', () => {
     v = unwrap(trash(v, ['t3'], { now: 2000 }));
     v = unwrap(trash(v, ['t4'], { now: 3000 }));
 
-    // 仮に配下ノードにも deletedAt が付いているケースでもルートだけを出す
-    const withChildDeleted: Vault = {
-      ...v,
-      nodes: {
-        ...v.nodes,
-        t5: { ...v.nodes['t5']!, deletedAt: 3000, deletedFrom: 't4' },
-      },
-    };
-
-    const roots = listTrashRoots(withChildDeleted);
+    // フォルダ配下の t5/t6/t7 は deletedAt を持たないためルート一覧に出ない
+    const roots = listTrashRoots(v);
     expect(roots.map((n) => n.id)).toEqual(['t4', 't3']);
 
     expect(countTrashedFolderEntries(v, 't4')).toBe(2);
@@ -89,8 +90,10 @@ describe('trashView (2.5)', () => {
     });
     expect(items[1]!.node.id).toBe('t3');
 
-    // 元の親フォルダ t2 をゴミ箱へ移して完全削除すると元の場所は無しになる
+    // 先に子 t3 を捨ててから親フォルダ t2 を捨てても、t3 は消えずに両方一覧に残る
     v = unwrap(trash(v, ['t2'], { now: 4000 }));
+    expect(listTrashRoots(v).map((n) => n.id)).toEqual(['t2', 't4', 't3']);
+    expect(getTrashItems(v).map((item) => item.node.id)).toEqual(['t2', 't4', 't3']);
     expect(getTrashOriginalPath(v, v.nodes['t3']!)).toBe(MISSING_ORIGINAL_PATH);
     v = unwrap(purge(v, ['t2']));
     expect(getTrashOriginalPath(v, v.nodes['t3']!)).toBe(MISSING_ORIGINAL_PATH);

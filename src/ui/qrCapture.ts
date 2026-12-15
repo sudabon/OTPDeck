@@ -106,8 +106,26 @@ export function createQrCaptureController(store: PanelStore, deps: QrCaptureDeps
     notice: null,
     pendingCapture: null,
   }));
-  let windowIdPromise: Promise<number | undefined> | null = null;
-  const windowId = () => (windowIdPromise ??= getWindowId().catch(() => undefined));
+  let cachedWindowId: number | undefined;
+  let inflightWindowId: Promise<number | undefined> | null = null;
+  const windowId = () => {
+    if (cachedWindowId !== undefined) return Promise.resolve(cachedWindowId);
+    if (!inflightWindowId) {
+      const pending = getWindowId().then(
+        (id) => {
+          if (inflightWindowId === pending) inflightWindowId = null;
+          if (id !== undefined) cachedWindowId = id;
+          return id;
+        },
+        () => {
+          if (inflightWindowId === pending) inflightWindowId = null;
+          return undefined;
+        },
+      );
+      inflightWindowId = pending;
+    }
+    return inflightWindowId;
+  };
 
   function currentLocation(): NodeId {
     return store.getSnapshot().status === 'unlocked'
@@ -210,7 +228,7 @@ export function createQrCaptureController(store: PanelStore, deps: QrCaptureDeps
   }
 
   async function handleMessage(msg: CaptureResultMsg, sender: chrome.runtime.MessageSender) {
-    // 結果はサービスワーカーからだけ受け取る（ページ側の中止はサービスワーカーが中継する）。
+    // 結果は自拡張のページ・サービスワーカーから受け取る（コンテンツスクリプトや外部からは拒否する）。
     if (!isFromExtensionPage(sender)) return;
     const own = await windowId();
     if (own === undefined || msg.windowId !== own) return;
@@ -246,7 +264,11 @@ export function createQrCaptureController(store: PanelStore, deps: QrCaptureDeps
         const own = await windowId();
         if (own === undefined) return;
         beginWaiting();
-        await send({ type: 'START_QR_CAPTURE', windowId: own });
+        try {
+          await send({ type: 'START_QR_CAPTURE', windowId: own });
+        } catch {
+          endWaiting(QR_CAPTURE_ERROR_MESSAGE);
+        }
       });
   }
 

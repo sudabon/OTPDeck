@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vitest';
@@ -140,6 +140,39 @@ describe('BulkImport (10.1–10.4)', () => {
     expect(countEntries(store.getSnapshot().vault!, ROOT_ID)).toBe(5);
     expect(screen.getByRole('status').textContent).toContain('5件を取り込みました');
 
+    disconnect();
+  });
+
+  test('ファイル読み込みの待ち中にロックされた場合、復号済みの結果をストアに残さない', async () => {
+    const { store, setupUser, disconnect } = await createUnlockedHarness(
+      createEmptyVault({ now: 1000 }),
+    );
+    const user = setupUser();
+    render(<Panel store={store} />);
+
+    await user.click(screen.getByRole('button', { name: '追加' }));
+    await user.click(screen.getByRole('menuitem', { name: '一括取り込み' }));
+
+    let resolveText!: (value: string) => void;
+    const pendingText = new Promise<string>((resolve) => {
+      resolveText = resolve;
+    });
+    const file = new File([''], 'secrets.txt', { type: 'text/plain' });
+    Object.defineProperty(file, 'text', { value: () => pendingText });
+
+    const fileInput = screen.getByLabelText('.txt ファイルを選択') as HTMLInputElement;
+    fireEvent.change(fileInput, { target: { files: [file] } });
+
+    act(() => {
+      store.lockLocal();
+    });
+
+    await act(async () => {
+      resolveText('otpauth://totp/ACME:alice?secret=JBSWY3DPEHPK3PXP&issuer=ACME');
+      await pendingText;
+    });
+
+    expect(store.browse.getState().bulkImportResult).toBeNull();
     disconnect();
   });
 });

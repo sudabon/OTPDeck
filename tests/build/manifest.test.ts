@@ -25,7 +25,7 @@ test('本番 manifest の権限、起動方法、CSP が仕様と一致する', 
     background: { service_worker: 'background.js' },
     content_security_policy: {
       extension_pages:
-        "script-src 'self'; object-src 'self'; connect-src 'none'; img-src 'self' data: blob:",
+        "default-src 'self'; script-src 'self'; object-src 'self'; connect-src 'none'; img-src 'self' data: blob:; base-uri 'none'; form-action 'none'; frame-src 'none'",
     },
   });
   expect(manifest.commands).toEqual({

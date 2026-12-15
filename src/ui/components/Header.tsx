@@ -284,12 +284,7 @@ export function Header({
           draggingActive={draggingActive}
         />
 
-        <IconButton
-          type="button"
-          className={styles.iconButton}
-          label="ロック"
-          onClick={onLock}
-        >
+        <IconButton type="button" className={styles.iconButton} label="ロック" onClick={onLock}>
           {LOCK_ICON}
         </IconButton>
       </div>

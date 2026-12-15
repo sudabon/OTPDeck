@@ -1,4 +1,5 @@
 import { normalizeBase32 } from './base32';
+import { isValidAlgorithm, isValidDigits, parsePeriodInput } from './otpParams';
 import type { Algorithm, OtpParams, ParseError, Result } from './types';
 
 export interface ParsedOtp {
@@ -13,26 +14,19 @@ const DIGITS_ONLY_RE = /^\d+$/;
 function parseAlgorithm(raw: string | null): Algorithm | null {
   if (raw === null) return 'SHA1';
   const upper = raw.toUpperCase();
-  if (upper === 'SHA1' || upper === 'SHA256' || upper === 'SHA512') {
-    return upper;
-  }
-  return null;
+  return isValidAlgorithm(upper) ? upper : null;
 }
 
 function parseDigits(raw: string | null): (6 | 7 | 8) | null {
   if (raw === null) return 6;
   if (!DIGITS_ONLY_RE.test(raw)) return null;
   const n = Number(raw);
-  if (n === 6 || n === 7 || n === 8) return n;
-  return null;
+  return isValidDigits(n) ? n : null;
 }
 
 function parsePeriod(raw: string | null): number | null {
   if (raw === null) return 30;
-  if (!DIGITS_ONLY_RE.test(raw)) return null;
-  const n = Number(raw);
-  if (!Number.isSafeInteger(n) || n < 1) return null;
-  return n;
+  return parsePeriodInput(raw);
 }
 
 export function parseOtpauth(uri: string): Result<ParsedOtp, ParseError> {

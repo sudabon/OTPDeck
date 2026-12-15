@@ -1,5 +1,5 @@
 import fc from 'fast-check';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import {
   addEntry,
   createEmptyVault,
@@ -15,6 +15,7 @@ import {
   type TreeError,
   type Vault,
 } from '../../src/core/types';
+import { logger } from '../../src/logging/logger';
 import {
   runEdit,
   runUndo,
@@ -22,6 +23,7 @@ import {
   withLatestUsage,
   type EditStoreDeps,
 } from '../../src/ui/edit/editActions';
+import { EDIT_SAVE_FAILED_MESSAGE } from '../../src/ui/edit/messages';
 import { createBrowseStore } from '../../src/ui/store';
 
 function unwrap(res: Result<Vault, TreeError>): Vault {
@@ -154,9 +156,62 @@ describe('editActions (2.3, 2.4)', () => {
     expect(getVault().nodes['id-3']?.parentId).toBe('id-2');
     expect(getVault().nodes['id-1']?.name).toBe('別名');
     expect(store.browse.getState().edit.undo).toBeNull();
-    expect(store.browse.getState().toast?.message).toBe(
-      'ほかの変更が保存されたため元に戻せません',
-    );
+    expect(store.browse.getState().toast?.message).toBe('ほかの変更が保存されたため元に戻せません');
+  });
+
+  test('保存例外は握りつぶさずログ記録とエラートーストを出し、ロック中の完了で undo を残さない', async () => {
+    const initial = buildSampleVault();
+    const browse = createBrowseStore();
+    let status = 'unlocked';
+    const errorSpy = vi.spyOn(logger, 'error').mockImplementation(() => {});
+
+    const failingStore: EditStoreDeps = {
+      browse,
+      getSnapshot: () => ({ status }),
+      repo: {
+        async mutate() {
+          throw new Error('storage quota exceeded');
+        },
+      },
+    };
+
+    const editRes = await runEdit(failingStore, 'rename', (v) => rename(v, 'id-3', 'ops'));
+    expect(editRes).toBeNull();
+    expect(errorSpy).toHaveBeenCalledTimes(1);
+    expect(browse.getState().toast).toMatchObject({
+      message: EDIT_SAVE_FAILED_MESSAGE,
+      tone: 'error',
+    });
+
+    browse.getState().setUndo({ kind: 'rename', before: initial, after: initial });
+    const undoRes = await runUndo(failingStore);
+    expect(undoRes).toEqual({ ok: false, code: 'FAILED' });
+    expect(errorSpy).toHaveBeenCalledTimes(2);
+    expect(browse.getState().toast).toMatchObject({
+      message: EDIT_SAVE_FAILED_MESSAGE,
+      tone: 'error',
+    });
+
+    // 保存中にロックされた場合、mutate が成功値を返しても undo を残さない
+    browse.getState().reset();
+    const lockDuringSaveStore: EditStoreDeps = {
+      browse,
+      getSnapshot: () => ({ status }),
+      repo: {
+        async mutate<E = TreeError>(op: (v: Vault) => Result<Vault, E>) {
+          const res = op(initial);
+          status = 'locked';
+          browse.getState().reset();
+          return res;
+        },
+      },
+    };
+    const lockedRes = await runEdit(lockDuringSaveStore, 'rename', (v) => rename(v, 'id-3', 'ops'));
+    expect(lockedRes).toBeNull();
+    expect(browse.getState().edit.undo).toBeNull();
+    expect(browse.getState().toast).toBeNull();
+
+    errorSpy.mockRestore();
   });
 
   test('fast-check: sameIgnoringUsage と withLatestUsage の性質', () => {
@@ -189,7 +244,9 @@ describe('editActions (2.3, 2.4)', () => {
     // 2) 名前や親などの構造が変われば異なる
     fc.assert(
       fc.property(
-        fc.string({ minLength: 1, maxLength: 20 }).filter((s) => s.trim().length > 0 && s.trim() !== 'admin'),
+        fc
+          .string({ minLength: 1, maxLength: 20 })
+          .filter((s) => s.trim().length > 0 && s.trim() !== 'admin'),
         (newName) => {
           const renamed = unwrap(rename(base, 'id-3', newName));
           expect(sameIgnoringUsage(base, renamed)).toBe(false);

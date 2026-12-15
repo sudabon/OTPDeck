@@ -158,3 +158,34 @@ test('URI 警告、取消、照合、保存内容', async () => {
   reader.readAsText(blob);
   expect(await done).toBe(buildUriList(vault));
 });
+
+test('処理中に Esc を押してもオーバーレイスタックから外れず、完了後に Esc で閉じられる', async () => {
+  const { store } = await setup();
+  click('バックアップから復元');
+  let resolveText!: (value: string) => void;
+  const pendingText = new Promise<string>((resolve) => {
+    resolveText = resolve;
+  });
+  fireEvent.change(screen.getByLabelText('バックアップファイル'), {
+    target: { files: [{ text: () => pendingText }] },
+  });
+  change(label, password);
+  click('読み込む');
+
+  // 処理中に Esc（closeTopOverlay）を押しても閉じず、overlayStack に残る
+  expect(store.browse.getState().closeTopOverlay()).toBe(false);
+  expect(store.browse.getState().overlayStack.map((o) => o.id)).toContain('export');
+  expect(store.browse.getState().backupOpen).toBe(true);
+
+  // 処理完了後は Esc で閉じられる
+  await act(async () => {
+    resolveText('{}');
+    await pendingText;
+  });
+  await waitFor(() => expect(screen.queryByRole('progressbar')).toBeNull());
+  act(() => {
+    expect(store.browse.getState().closeTopOverlay()).toBe(true);
+  });
+  expect(store.browse.getState().backupOpen).toBe(false);
+  expect(store.browse.getState().overlayStack).toEqual([]);
+});

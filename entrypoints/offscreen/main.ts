@@ -1,4 +1,5 @@
 import { parseClearDelay } from '../../src/core/clearDelay';
+import { logger } from '../../src/logging/logger';
 
 const seconds = parseClearDelay(location.hash);
 if (seconds !== null) {
@@ -12,6 +13,8 @@ if (seconds !== null) {
       },
       { once: true },
     );
-    document.execCommand('copy');
+    if (!document.execCommand('copy')) {
+      logger.warn('クリップボードの消去に失敗しました');
+    }
   }, seconds * 1000);
 }

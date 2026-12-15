@@ -43,9 +43,7 @@ function CrumbButton({
     return (
       <button
         type="button"
-        className={
-          isCurrent ? `${styles.crumbButton} ${styles.currentButton}` : styles.crumbButton
-        }
+        className={isCurrent ? `${styles.crumbButton} ${styles.currentButton}` : styles.crumbButton}
         aria-current={isCurrent && !isSearching ? 'location' : undefined}
         data-testid={`breadcrumb-${item.id}`}
         onClick={onClick}

@@ -42,6 +42,7 @@ import {
   type TreeNode,
   type Vault,
 } from '../../core/types';
+import { logger } from '../../logging/logger';
 import { trackActivity } from '../activity';
 import type { BreadcrumbItem } from '../components/Breadcrumb';
 import { EntryRow } from '../components/EntryRow';
@@ -81,7 +82,7 @@ import { formatEntryCopyLabel, formatPath } from '../format';
 import { useInitialFocus } from '../focus';
 import { useKeyboardNavigation, type RowDescriptor } from '../keyboard';
 import { useQrPasteDrop } from '../qrPasteDrop';
-import { buildFolderTrail, type PanelStore } from '../store';
+import { buildFolderTrail, LOCK_FAILED_MESSAGE, type PanelStore } from '../store';
 import { BulkImport } from './BulkImport';
 import { ManualInput } from './ManualInput';
 import { Search, type EntryMetaIndex } from './Search';
@@ -149,6 +150,7 @@ export function Browse({ store, headerActions }: BrowseProps) {
   const activeImportScreen = useStore(store.browse, (s) => s.activeImportScreen);
   const manualOpenedAt = useStore(store.browse, (s) => s.manualOpenedAt);
   const pendingImport = useStore(store.browse, (s) => s.pendingImport);
+  const pendingImportSeq = useStore(store.browse, (s) => s.pendingImportSeq);
   const highlightedId = useStore(store.browse, (s) => s.highlightedId);
   const backupOpen = useStore(store.browse, (s) => s.backupOpen);
   const trashOpen = useStore(store.browse, (s) => s.trashOpen);
@@ -382,7 +384,16 @@ export function Browse({ store, headerActions }: BrowseProps) {
   );
 
   const handleLock = useCallback(() => {
-    void store.lockNow().catch(() => {});
+    void store.lockNow().catch((error) => {
+      logger.error(error);
+      if (store.getSnapshot().status === 'unlocked') {
+        store.browse.getState().showToast({
+          message: LOCK_FAILED_MESSAGE,
+          tone: 'error',
+          durationMs: 4000,
+        });
+      }
+    });
   }, [store]);
 
   const handleSearchChange = useCallback(
@@ -850,6 +861,29 @@ export function Browse({ store, headerActions }: BrowseProps) {
     };
   }, [vault, deleteTargetIds]);
 
+  useEffect(() => {
+    const unsubscribeVault = store.subscribe(() => {
+      const nextVault = store.getSnapshot().vault;
+      if (!nextVault) return;
+      setEditingEntryId((id) =>
+        id && nextVault.nodes[id]?.kind === 'entry' && isOnTree(nextVault, id) ? id : null,
+      );
+      setDeleteTargetIds((ids) => {
+        if (!ids) return null;
+        return ids.some((id) => isOnTree(nextVault, id)) ? ids : null;
+      });
+    });
+    const unsubscribeBrowse = store.browse.subscribe((browseState) => {
+      if (browseState.edit.selection.size === 0) {
+        setWrapDialogOpen(false);
+      }
+    });
+    return () => {
+      unsubscribeVault();
+      unsubscribeBrowse();
+    };
+  }, [store]);
+
   if (!vault) return null;
 
   if (settingsPage) {
@@ -1094,10 +1128,17 @@ export function Browse({ store, headerActions }: BrowseProps) {
         />
       )}
 
-      {pendingImport && <ImportDialog store={store} request={pendingImport} />}
+      {pendingImport && (
+        <ImportDialog key={pendingImportSeq} store={store} request={pendingImport} />
+      )}
 
       {editingEntryId && (
-        <EntryEdit store={store} entryId={editingEntryId} fallback={() => adjacentRow(editingEntryId)} onClose={() => setEditingEntryId(null)} />
+        <EntryEdit
+          store={store}
+          entryId={editingEntryId}
+          fallback={() => adjacentRow(editingEntryId)}
+          onClose={() => setEditingEntryId(null)}
+        />
       )}
 
       {moveTargetIds && moveTargetIds.length > 0 && (

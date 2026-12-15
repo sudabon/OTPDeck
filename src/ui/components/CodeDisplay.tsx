@@ -206,7 +206,10 @@ export function renderCodeDisplay(
   const dashOffset = RING_CIRCUMFERENCE * (1 - ratio);
 
   return (
-    <span className={styles.wrapper} onClick={omitWrapperClick ? undefined : () => onCopy(entry.id)}>
+    <span
+      className={styles.wrapper}
+      onClick={omitWrapperClick ? undefined : () => onCopy(entry.id)}
+    >
       {showNext ? (
         <span className={styles.codeStack}>
           {currentCodeEl}
@@ -231,7 +234,9 @@ export function renderCodeDisplay(
         data-warning={showNext ? 'true' : 'false'}
       >
         <circle
-          className={showNext ? `${ringStyles.progress} ${ringStyles.warning}` : ringStyles.progress}
+          className={
+            showNext ? `${ringStyles.progress} ${ringStyles.warning}` : ringStyles.progress
+          }
           cx="12"
           cy="12"
           r={RING_RADIUS}

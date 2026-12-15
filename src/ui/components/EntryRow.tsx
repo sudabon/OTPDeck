@@ -1,11 +1,5 @@
 import { IconButton } from './IconButton';
-import {
-  memo,
-  type CSSProperties,
-  type HTMLAttributes,
-  type ReactNode,
-  type Ref,
-} from 'react';
+import { memo, type CSSProperties, type HTMLAttributes, type ReactNode, type Ref } from 'react';
 import type { EntryNode, EnvTag } from '../../core/types';
 import type { ClockStore } from '../clock';
 import type { CodeCache } from '../codeCache';
@@ -200,7 +194,9 @@ export function renderEntryRow(
           <button
             ref={(el) => registerRowRef(rowKey, el)}
             type="button"
-            className={editMode ? `${styles.rowButton} ${styles.rowButtonEditMode}` : styles.rowButton}
+            className={
+              editMode ? `${styles.rowButton} ${styles.rowButtonEditMode}` : styles.rowButton
+            }
             tabIndex={tabIndex}
             aria-label={ariaLabel}
             onFocus={() => onRowFocus(rowIndex)}

@@ -63,9 +63,7 @@ export function buildInvalidDropTargets(
  * 並べ替え位置を選ぶ独自衝突判定（design.md D3）。
  * キーボードドラッグ中は同一一覧内の並べ替えのみを対象にする。
  */
-export function createBrowseCollisionDetection(
-  isKeyboardDrag: () => boolean,
-): CollisionDetection {
+export function createBrowseCollisionDetection(isKeyboardDrag: () => boolean): CollisionDetection {
   return (args) => {
     const activeRaw = String(args.active.id);
 

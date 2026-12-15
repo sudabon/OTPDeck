@@ -2,6 +2,7 @@ import { IconButton } from '../components/IconButton';
 import { Modal } from './Modal';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { normalizeBase32 } from '../../core/base32';
+import { parsePeriodInput } from '../../core/otpParams';
 import { trash, updateEntry, type EntryPatch } from '../../core/tree';
 import type { Algorithm, EntryNode, NodeId } from '../../core/types';
 import { runEdit } from '../edit/editActions';
@@ -73,7 +74,14 @@ export function EntryEdit({ store, entryId, onClose, fallback }: EntryEditProps)
     onCloseRef.current();
   }, [clearNewSecretInput]);
 
+  const hasEntry = entry !== null;
+
   useEffect(() => {
+    if (!hasEntry) {
+      clearNewSecretInput();
+      onCloseRef.current();
+      return;
+    }
     store.browse.getState().pushOverlay({
       id: ENTRY_EDIT_OVERLAY_ID,
       onClose: () => closeDialog(),
@@ -82,12 +90,11 @@ export function EntryEdit({ store, entryId, onClose, fallback }: EntryEditProps)
       closeDialog();
     });
     return () => {
-      setRevealingSecret(false);
       clearNewSecretInput();
       unsubscribeLock();
       store.browse.getState().removeOverlay(ENTRY_EDIT_OVERLAY_ID);
     };
-  }, [store, closeDialog, clearNewSecretInput]);
+  }, [store, hasEntry, closeDialog, clearNewSecretInput]);
 
   if (!entry) return null;
 
@@ -114,8 +121,8 @@ export function EntryEdit({ store, entryId, onClose, fallback }: EntryEditProps)
     }
     setNameError(null);
 
-    const parsedPeriod = Number(periodText.trim());
-    if (!Number.isInteger(parsedPeriod) || parsedPeriod <= 0) {
+    const parsedPeriod = parsePeriodInput(periodText);
+    if (parsedPeriod === null) {
       setPeriodError('周期は1以上の整数で入力してください');
       return;
     }

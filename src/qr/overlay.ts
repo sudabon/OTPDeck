@@ -294,7 +294,8 @@ export function startQrOverlay(deps: OverlayDeps = defaultDeps): QrOverlay {
   if (!state.listening) {
     state.listening = true;
     chrome.runtime.onMessage.addListener((msg: unknown, sender) => {
-      // サービスワーカーからの中止だけを受け付ける。
+      // 自拡張のサービスワーカーまたは拡張ページからの中止だけを受け付ける
+      // （タブ内のコンテンツスクリプトは sender.tab があるため除外する）。
       if (sender.id !== chrome.runtime.id || sender.tab || !isMsg(msg)) return;
       if (msg.type === 'CANCEL_QR_CAPTURE') state.overlay?.remove();
     });

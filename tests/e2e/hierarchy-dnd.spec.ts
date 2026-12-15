@@ -101,9 +101,9 @@ test.describe('DnD 並べ替え・別階層移動・無効ドロップ先・自�
     await panel.mouse.up();
 
     await expect.poll(() => getFolderListNames(panel)).toEqual(['viewer', 'stg']);
-    await expect(
-      panel.getByTestId(`folder-row-${stgId}`).getByTestId('entry-count'),
-    ).toHaveText('1');
+    await expect(panel.getByTestId(`folder-row-${stgId}`).getByTestId('entry-count')).toHaveText(
+      '1',
+    );
 
     // 3. stg を開き、中の admin をパンくず「サービスA」へドロップ → サービスA 直下の末尾へ移る
     await panel.getByTestId(`folder-open-${stgId}`).click();
@@ -202,9 +202,9 @@ test.describe('DnD 並べ替え・別階層移動・無効ドロップ先・自�
       steps: 5,
     });
     await panel.mouse.up();
-    await expect(
-      panel.getByTestId(`folder-row-${prodId}`).getByTestId('entry-count'),
-    ).toHaveText('1');
+    await expect(panel.getByTestId(`folder-row-${prodId}`).getByTestId('entry-count')).toHaveText(
+      '1',
+    );
 
     // ホームへ戻り、deepMovable（高さ2）をドラッグして サービスB の中へ自動展開で入り、sub1（深さ2）に重ねる → 無効（2+2>3）
     // @dnd-kit PointerSensor は detach() 後 50ms 間 document の click を capture 段階で抑止する
@@ -221,7 +221,10 @@ test.describe('DnD 並べ替え・別階層移動・無効ドロップ先・自�
     const deepHandle = (await panel.getByTestId(`drag-handle-${deepId}`).boundingBox())!;
     const sub1Box = (await panel.getByTestId(`folder-row-${sub1Id}`).boundingBox())!;
 
-    await panel.mouse.move(deepHandle.x + deepHandle.width / 2, deepHandle.y + deepHandle.height / 2);
+    await panel.mouse.move(
+      deepHandle.x + deepHandle.width / 2,
+      deepHandle.y + deepHandle.height / 2,
+    );
     await panel.mouse.down();
     await panel.mouse.move(
       deepHandle.x + deepHandle.width / 2,
@@ -234,9 +237,7 @@ test.describe('DnD 並べ替え・別階層移動・無効ドロップ先・自�
 
     // 無効マーク・ツールチップ確認 + 900ms 留まっても開かない
     await expect(panel.getByTestId(`folder-row-${sub1Id}`)).toHaveAttribute('data-invalid', 'true');
-    await expect(panel.getByTestId('invalid-drop-tooltip')).toHaveText(
-      '階層の上限(3段)を超えます',
-    );
+    await expect(panel.getByTestId('invalid-drop-tooltip')).toHaveText('階層の上限(3段)を超えます');
     await panel.waitForTimeout(950);
     await expect(panel.getByTestId(`folder-row-${sub1Id}`)).toBeVisible();
 

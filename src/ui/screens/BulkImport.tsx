@@ -28,6 +28,20 @@ export function BulkImport({ store, vault, onClose }: BulkImportProps) {
   const [saving, setSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const activeRef = useRef(true);
+
+  useEffect(() => {
+    activeRef.current = true;
+    const offLock = store.onLock(() => {
+      activeRef.current = false;
+      setInputText('');
+      setErrorMessage(null);
+    });
+    return () => {
+      activeRef.current = false;
+      offLock();
+    };
+  }, [store]);
 
   const handleClose = useCallback(() => {
     setInputText('');
@@ -68,12 +82,16 @@ export function BulkImport({ store, vault, onClose }: BulkImportProps) {
     if (!file) return;
     try {
       const content = await file.text();
+      if (!activeRef.current || store.getSnapshot().status !== 'unlocked') return;
       const parsed = parseBulkText(content, vault);
+      if (!activeRef.current || store.getSnapshot().status !== 'unlocked') return;
       store.browse.getState().setBulkImportResult(parsed);
       setInputText('');
       setErrorMessage(null);
     } catch {
-      setErrorMessage('ファイルを読み込めませんでした');
+      if (activeRef.current) {
+        setErrorMessage('ファイルを読み込めませんでした');
+      }
     } finally {
       if (fileInputRef.current) {
         fileInputRef.current.value = '';
@@ -92,6 +110,7 @@ export function BulkImport({ store, vault, onClose }: BulkImportProps) {
         today: formatLocalDate(new Date()),
       });
       const res = await store.repo.mutate(op);
+      if (!activeRef.current || store.getSnapshot().status !== 'unlocked') return;
       if (!res.ok) {
         setErrorMessage('取り込みに失敗しました。もう一度お試しください');
         return;
@@ -105,9 +124,13 @@ export function BulkImport({ store, vault, onClose }: BulkImportProps) {
         tone: 'default',
       });
     } catch {
-      setErrorMessage('取り込みに失敗しました。もう一度お試しください');
+      if (activeRef.current && store.getSnapshot().status === 'unlocked') {
+        setErrorMessage('取り込みに失敗しました。もう一度お試しください');
+      }
     } finally {
-      setSaving(false);
+      if (activeRef.current) {
+        setSaving(false);
+      }
     }
   };
 

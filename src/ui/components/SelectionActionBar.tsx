@@ -43,9 +43,7 @@ export function SelectionActionBar({
         <button
           type="button"
           className={
-            canWrap
-              ? styles.actionButton
-              : `${styles.actionButton} ${styles.actionButtonDisabled}`
+            canWrap ? styles.actionButton : `${styles.actionButton} ${styles.actionButtonDisabled}`
           }
           disabled={!canWrap}
           title={!canWrap ? wrapDisabledReason : undefined}

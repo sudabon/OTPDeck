@@ -6,13 +6,7 @@ import styles from './RowMenu.module.css';
 export const ROW_MENU_OVERLAY_ID = 'row-menu';
 
 export type RowMenuActionId =
-  | 'rename'
-  | 'move'
-  | 'envTag'
-  | 'dissolve'
-  | 'editEntry'
-  | 'delete'
-  | string;
+  'rename' | 'move' | 'envTag' | 'dissolve' | 'editEntry' | 'delete' | string;
 
 export interface RowMenuItemDef {
   id: RowMenuActionId;
@@ -150,7 +144,9 @@ export function RowMenu({ node, position, browse, handlers, onClose }: RowMenuPr
   const focusableItems = useCallback((): HTMLButtonElement[] => {
     if (!menuRef.current) return [];
     return Array.from(
-      menuRef.current.querySelectorAll<HTMLButtonElement>('[role="menuitem"], [role="menuitemradio"]'),
+      menuRef.current.querySelectorAll<HTMLButtonElement>(
+        '[role="menuitem"], [role="menuitemradio"]',
+      ),
     );
   }, []);
 

@@ -1,4 +1,4 @@
-import { normalizeBase32 } from '../core/base32';
+import { isValidOtpParams } from '../core/otpParams';
 import { assertInvariants } from '../core/tree';
 import type { Result, Vault } from '../core/types';
 import { fromBase64, toBase64 } from './base64';
@@ -67,17 +67,7 @@ function validContent(v: Vault) {
         (n.lastUsedAt !== undefined && !Number.isFinite(n.lastUsedAt))
       )
         return false;
-      const { secret, algorithm, digits, period } = n.otp;
-      const normalized = normalizeBase32(secret);
-      if (
-        !normalized.ok ||
-        !normalized.value ||
-        !['SHA1', 'SHA256', 'SHA512'].includes(algorithm) ||
-        ![6, 7, 8].includes(digits) ||
-        !Number.isSafeInteger(period) ||
-        period < 1
-      )
-        return false;
+      if (!isValidOtpParams(n.otp)) return false;
     }
   }
   assertInvariants(v);

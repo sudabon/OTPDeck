@@ -27,7 +27,8 @@ function isImageFile(file: File): boolean {
 }
 
 function getAcceptableContext(store: PanelStore): 'browse' | 'manual' | null {
-  if (store.getSnapshot().status !== 'unlocked' || store.browse.getState().settingsPage) return null;
+  if (store.getSnapshot().status !== 'unlocked' || store.browse.getState().settingsPage)
+    return null;
   const stack = store.browse.getState().overlayStack;
   if (stack.length === 0) return 'browse';
   const top = stack[stack.length - 1];

@@ -238,7 +238,10 @@ export function createQrCaptureWorker({
     });
   }
 
-  /** background.ts の onMessage から、送信元が自拡張だと確かめた QR 系メッセージを受け取る。 */
+  /**
+   * background.ts の onMessage から、sender.id が自拡張と一致する QR 系メッセージを受け取る
+   * （コンテンツスクリプト経由も含むため、各ハンドラで送信元を個別に検証する）。
+   */
   function handleMessage(msg: QrMsg, sender: chrome.runtime.MessageSender) {
     switch (msg.type) {
       case 'START_QR_CAPTURE':

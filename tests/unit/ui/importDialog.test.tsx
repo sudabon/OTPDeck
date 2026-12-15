@@ -253,4 +253,46 @@ describe('ImportDialog (9.1–9.7)', () => {
 
     disconnect();
   });
+
+  test('取り込みダイアログ表示中に新しい QR 取り込みが来たとき、前の入力状態と混ざらず再初期化される', async () => {
+    const { vault } = createSmallVault();
+    const { store, setupUser, disconnect } = await createUnlockedHarness(vault);
+    const user = setupUser();
+    render(<Panel store={store} />);
+
+    // QR A を開いて入力欄を変更する
+    store.browse.getState().startImport({
+      otp: { secret: 'JBSWY3DPEHPK3PXP', algorithm: 'SHA1', digits: 6, period: 30 },
+      issuer: 'ServiceA',
+      account: 'alice',
+      openedAt: ROOT_ID,
+    });
+    const dialogA = await screen.findByRole('dialog', { name: '取り込み' });
+    const roleInputA = within(dialogA).getByLabelText('ロール') as HTMLInputElement;
+    await user.clear(roleInputA);
+    await user.type(roleInputA, 'edited-a');
+
+    // ダイアログ表示中に QR B が届く
+    store.browse.getState().startImport({
+      otp: { secret: 'GEZDGNBVGY3TQOJQ', algorithm: 'SHA256', digits: 8, period: 60 },
+      issuer: 'ServiceB',
+      account: 'bob',
+      openedAt: ROOT_ID,
+    });
+
+    await waitFor(() => {
+      const dialogB = screen.getByRole('dialog', { name: '取り込み' });
+      expect((within(dialogB).getByLabelText('ロール') as HTMLInputElement).value).toBe('bob');
+      expect((within(dialogB).getByLabelText('サービス') as HTMLInputElement).value).toBe(
+        'ServiceB',
+      );
+      expect((within(dialogB).getByLabelText('アルゴリズム') as HTMLSelectElement).value).toBe(
+        'SHA256',
+      );
+      expect((within(dialogB).getByLabelText('桁数') as HTMLSelectElement).value).toBe('8');
+      expect((within(dialogB).getByLabelText('周期（秒）') as HTMLInputElement).value).toBe('60');
+    });
+
+    disconnect();
+  });
 });

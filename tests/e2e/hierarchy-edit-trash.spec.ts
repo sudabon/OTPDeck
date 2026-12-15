@@ -100,9 +100,7 @@ test.describe('名前変更・まとめる・フォルダ解除・環境タグ�
     await expect(wrapDialog.getByTestId('suggested-env-tag')).toHaveText(/prod/);
     await wrapDialog.getByRole('button', { name: 'まとめる' }).click();
 
-    await expect
-      .poll(() => getFolderListNames(panel))
-      .toEqual(['prod', 'viewer', 'stg-admin']);
+    await expect.poll(() => getFolderListNames(panel)).toEqual(['prod', 'viewer', 'stg-admin']);
     const prodId = await getRowIdByName(panel, 'prod');
     await expect(panel.getByTestId(`folder-row-${prodId}`).getByTestId('env-badge')).toHaveText(
       'prod',
@@ -193,7 +191,10 @@ test.describe('名前変更・まとめる・フォルダ解除・環境タグ�
 
     await panel.getByRole('button', { name: 'メニュー', exact: true }).click();
     await panel.getByRole('menuitem', { name: 'ゴミ箱' }).click();
-    await panel.getByTestId(`trash-row-${prodId}`).getByRole('button', { name: '完全削除' }).click();
+    await panel
+      .getByTestId(`trash-row-${prodId}`)
+      .getByRole('button', { name: '完全削除' })
+      .click();
 
     const prompt = panel.getByTestId('password-prompt-dialog');
     await prompt.getByLabel('マスターパスワード').fill('wrong-password');

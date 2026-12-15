@@ -51,10 +51,11 @@ export function Backup({ store, vault }: { store: PanelStore; vault: Vault }) {
       off();
     };
   }, [store]);
-  function close() {
-    if (saving.current) return;
+  function close(): boolean {
+    if (saving.current) return false;
     active.current = false;
     store.browse.setState({ backupOpen: false });
+    return true;
   }
   async function run(action: () => Promise<void>) {
     if (!active.current || saving.current) return;

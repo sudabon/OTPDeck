@@ -5,7 +5,7 @@ import { fakeQrChrome } from './helpers/fakeChrome';
 
 afterEach(() => vi.unstubAllGlobals());
 
-function startWorker() {
+function startWorker(options: { existingAlarm?: boolean } = {}) {
   const local = fakeStorage();
   const session = fakeStorage();
   session.values.lastActivityAt = 1;
@@ -28,7 +28,11 @@ function startWorker() {
       onInstalled: qr.runtime.onInstalled,
     },
     storage: { local, session },
-    alarms: { onAlarm, get: async () => ({ name: 'autolock' }), create },
+    alarms: {
+      onAlarm,
+      get: async () => (options.existingAlarm === false ? undefined : { name: 'autolock' }),
+      create,
+    },
     idle: { onStateChanged },
   });
   background.main();
@@ -151,4 +155,35 @@ test('印刷ジョブの要求にはサービスワーカーから応答しな�
   const sender = { id: 'self', url: origin + '/print.html?job=test' };
   expect(message({ type: 'GET_PRINT_JOB', jobId: 'test' }, sender, reply)).toBeUndefined();
   expect(reply).not.toHaveBeenCalled();
+});
+
+test('自動ロックのアラーム未登録時に作成し、無操作時間を超えたら実際にロックして通知する', async () => {
+  const { local, session, create, sendMessage, alarm } = startWorker({ existingAlarm: false });
+  await vi.waitFor(() =>
+    expect(create).toHaveBeenCalledExactlyOnceWith('autolock', { periodInMinutes: 1 }),
+  );
+
+  // 無関係なアラーム名では何もしない
+  alarm({ name: 'other' });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(session.remove).not.toHaveBeenCalled();
+
+  // 無操作時間が autoLockMinutes（既定15分）を超えていればロックが掛かる
+  session.values.dek = 'AAAA';
+  session.values.lastActivityAt = Date.now() - 16 * 60_000;
+  await local.set({ settings: { autoLockMinutes: 15 } });
+
+  alarm({ name: 'autolock' });
+  await vi.waitFor(() =>
+    expect(sendMessage).toHaveBeenCalledExactlyOnceWith({ type: 'VAULT_LOCKED' }),
+  );
+  expect(session.remove).toHaveBeenCalledExactlyOnceWith(['dek', 'lastActivityAt']);
+  expect(session.values.dek).toBeUndefined();
+  expect(session.values.lastActivityAt).toBeUndefined();
+
+  // lastActivityAt が無い状態（ロック済み）で再発火しても二重ロックしない
+  alarm({ name: 'autolock' });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(session.remove).toHaveBeenCalledTimes(1);
+  expect(sendMessage).toHaveBeenCalledTimes(1);
 });

@@ -42,7 +42,7 @@ export default defineConfig({
     ...(command === 'build' && {
       content_security_policy: {
         extension_pages:
-          "script-src 'self'; object-src 'self'; connect-src 'none'; img-src 'self' data: blob:",
+          "default-src 'self'; script-src 'self'; object-src 'self'; connect-src 'none'; img-src 'self' data: blob:; base-uri 'none'; form-action 'none'; frame-src 'none'",
       },
     }),
   }),
