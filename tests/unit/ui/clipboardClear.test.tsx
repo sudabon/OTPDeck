@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { logger } from '../../../src/logging/logger';
 import * as clear from '../../../src/ui/clipboardClear';
@@ -24,14 +24,18 @@ test('現在・次のコード・検索結果の Enter はコピー時点の設�
   render(<Browse store={store} />);
   const current = screen.getByRole('button', { name: 'サービスA prod admin のコードをコピー' });
   await user.click(current);
+  await waitFor(() => expect(clipboardWrite).toHaveBeenCalledTimes(1));
   expect(schedule).not.toHaveBeenCalled();
   await act(() => local.set({ settings: { clipboardClearSeconds: 2 } }));
   await user.click(current);
+  await waitFor(() => expect(schedule).toHaveBeenCalledTimes(1));
   await user.click(
     screen.getByRole('button', { name: 'サービスA prod admin の次のコードをコピー' }),
   );
+  await waitFor(() => expect(schedule).toHaveBeenCalledTimes(2));
   await act(() => local.set({ settings: { clipboardClearSeconds: 5 } }));
   await user.type(screen.getByRole('searchbox'), 'personal{Enter}');
+  await waitFor(() => expect(schedule).toHaveBeenCalledTimes(3));
   expect(clipboardWrite).toHaveBeenCalledTimes(4);
   expect(schedule.mock.calls).toEqual([[2], [2], [5]]);
 });
@@ -44,8 +48,10 @@ test('保存済みの消去秒数が範囲外なら設定を上書きせずに�
   const user = setupUser();
   render(<Browse store={store} />);
   await user.type(screen.getByRole('searchbox'), 'personal{Enter}');
-  expect(clipboardWrite).toHaveBeenCalledOnce();
-  expect(screen.getByTestId('toast').textContent).toContain('自動消去を予約できませんでした');
+  await waitFor(() => {
+    expect(clipboardWrite).toHaveBeenCalledOnce();
+    expect(screen.getByTestId('toast').textContent).toContain('自動消去を予約できませんでした');
+  });
   expect(local.values.settings).toEqual({ clipboardClearSeconds: 601 });
 });
 
@@ -61,11 +67,13 @@ test('予約失敗時はパスと配色を保ち、コードを記録せずに�
   const user = setupUser();
   render(<Browse store={store} />);
   await user.click(screen.getByRole('button', { name: 'サービスA prod admin のコードをコピー' }));
-  expect(clipboardWrite).toHaveBeenCalledTimes(1);
   const warning = 'クリップボードの自動消去を予約できませんでした';
-  expect(warn.mock.calls).toEqual([[warning]]);
-  expect(store.browse.getState().toast).toMatchObject({ durationMs: 4000, tone: 'prod' });
-  expect(screen.getByTestId('toast').textContent).toBe(
-    'コピーしました: サービスA / prod / admin\n' + warning,
-  );
+  await waitFor(() => {
+    expect(clipboardWrite).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls).toEqual([[warning]]);
+    expect(store.browse.getState().toast).toMatchObject({ durationMs: 4000, tone: 'prod' });
+    expect(screen.getByTestId('toast').textContent).toBe(
+      'コピーしました: サービスA / prod / admin\n' + warning,
+    );
+  });
 });
