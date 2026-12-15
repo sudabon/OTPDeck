@@ -8,6 +8,7 @@ import {
   selectBulkTargetRows,
 } from '../../core/bulkImport';
 import { ROOT_ID, type Vault } from '../../core/types';
+import { logger } from '../../logging/logger';
 import { importErrorMessage, STEAM_BLIZZARD_NOTICE } from '../importMessages';
 import type { PanelStore } from '../store';
 import styles from './BulkImport.module.css';
@@ -88,7 +89,8 @@ export function BulkImport({ store, vault, onClose }: BulkImportProps) {
       store.browse.getState().setBulkImportResult(parsed);
       setInputText('');
       setErrorMessage(null);
-    } catch {
+    } catch (error) {
+      logger.error(error);
       if (activeRef.current) {
         setErrorMessage('ファイルを読み込めませんでした');
       }
@@ -123,7 +125,8 @@ export function BulkImport({ store, vault, onClose }: BulkImportProps) {
         message: `${targetCount}件を取り込みました`,
         tone: 'default',
       });
-    } catch {
+    } catch (error) {
+      logger.error(error);
       if (activeRef.current && store.getSnapshot().status === 'unlocked') {
         setErrorMessage('取り込みに失敗しました。もう一度お試しください');
       }

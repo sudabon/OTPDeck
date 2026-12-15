@@ -91,6 +91,16 @@ function expectErr(
   return res.error;
 }
 
+test('追加と更新で不正な OTP パラメータを拒否する', () => {
+  const ctx = makeSeqCtx();
+  const vault = expectOk(createEmptyVault(), (v) =>
+    addEntry(v, ROOT_ID, { name: 'ok', otp: SAMPLE_OTP }, undefined, ctx()),
+  );
+  const otp = { ...SAMPLE_OTP, period: 0 };
+  expectErr(vault, (v) => addEntry(v, ROOT_ID, { name: 'bad', otp }), 'INVALID_TARGET');
+  expectErr(vault, (v) => updateEntry(v, 'n1', { otp }), 'INVALID_TARGET');
+});
+
 function makeFolder(id: string, parentId: string | null, children: string[] = []): FolderNode {
   return {
     id,

@@ -4,11 +4,8 @@ import type { EntryNode } from '../../core/types';
 import type { ClockStore } from '../clock';
 import type { CodeCache } from '../codeCache';
 import { codePlaceholder, formatNextCodeCopyLabel, splitCode } from '../format';
-import ringStyles from './CountdownRing.module.css';
+import { CountdownRing } from './CountdownRing';
 import styles from './CodeDisplay.module.css';
-
-const RING_RADIUS = 10;
-const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
 export interface CodeDisplayProps {
   entry: EntryNode;
@@ -202,9 +199,6 @@ export function renderCodeDisplay(
     );
   }
 
-  const ratio = Math.max(0, Math.min(1, remaining / entry.otp.period));
-  const dashOffset = RING_CIRCUMFERENCE * (1 - ratio);
-
   return (
     <span
       className={styles.wrapper}
@@ -224,25 +218,7 @@ export function renderCodeDisplay(
       ) : (
         currentCodeEl
       )}
-      <svg
-        className={ringStyles.ring}
-        viewBox="0 0 24 24"
-        aria-hidden="true"
-        data-testid="countdown-ring"
-        data-remaining={remaining}
-        data-period={entry.otp.period}
-        data-warning={showNext ? 'true' : 'false'}
-      >
-        <circle
-          className={
-            showNext ? `${ringStyles.progress} ${ringStyles.warning}` : ringStyles.progress
-          }
-          cx="12"
-          cy="12"
-          r={RING_RADIUS}
-          strokeDashoffset={dashOffset}
-        />
-      </svg>
+      <CountdownRing period={entry.otp.period} remaining={remaining} isWarning={showNext} />
     </span>
   );
 }

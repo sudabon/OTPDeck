@@ -1,0 +1,15 @@
+{
+  "format": "totp-tree-backup",
+  "version": 1,
+  "kdf": {
+    "name": "PBKDF2",
+    "hash": "SHA-256",
+    "iterations": 1000,
+    "salt": "u7I/pIN/yETLjaSdAFlE8g=="
+  },
+  "data": {
+    "iv": "icGq6YGzpjQIT7Tx",
+    "ct": "opDShpXfR1MLXGLpNskoyKva5c2ESn/Q0btjGNm5HRAUKlDFSWU3ytfPFnRtNzzkEf8Q5ecdadzJ39r35jK6vrXTgXmDTJasldZ6rTU+QEp94X84hoDc1xirsbjSNEuc8NDlZgC+EuyFEAtKWZawxcNKltDPDijLuUJuNNQeZLgHlLDRmZAGsZ/DQ7lwD9sVSbEzdNBFSnwf3KBQ8WpA+7x7TX60e2tw2/Br+CNExIFowFauRTja5Oi8B4RXL1m8gKc3oJo417H08X/rT+cOBPsEaObzuA6QCB7J6MiKUsh94HZ2Enz84cOzclzif6175kGdq0zsB3bjyGsvt8RESh+aG9p7h4u3omP6AIm2o9xtNOwo+7U1DvarJ7gMXJH6gsTVYFmxGOMsyfuJFNJg/bnW0ewCbkmTn01QQCKxyVjsmdHnoXR1J2qMyijW0MHNnmqoKXi+y0PdOcOjRrYKH/6ovkYJc4ShSlxnKjt/tLxRNkSZcuC+fMN1Gkuo38t+nBc48nVMz8vF5s6Z5yXgeyUMAeDt"
+  },
+  "exportedAt": 1700000000000
+}

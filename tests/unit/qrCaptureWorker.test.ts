@@ -52,6 +52,21 @@ const waiting = (
   documentId: 'doc-1',
 });
 
+test('注入後の保存失敗時はオーバーレイを外してパネルの待ちを解除する', async () => {
+  const { qr, session, worker, sent } = setup();
+  session.set.mockRejectedValue(new Error('session unavailable'));
+  await worker.startCapture({ tabId: 3, windowId: 7 }, 'button');
+  expect(qr.tabs.sendMessage).toHaveBeenCalledWith(3, { type: 'CANCEL_QR_CAPTURE' });
+  expect(sent).toEqual([{ type: 'QR_CAPTURE_FAILED', reason: 'capture_error', windowId: 7 }]);
+});
+
+test('タブ取得の例外でもボタンを押したパネルに失敗を知らせる', async () => {
+  const { qr, worker, sent } = setup();
+  qr.tabs.query.mockRejectedValueOnce(new Error('query failed'));
+  await worker.handleMessage({ type: 'START_QR_CAPTURE', windowId: 7 }, panel);
+  expect(sent).toEqual([{ type: 'QR_CAPTURE_FAILED', reason: 'capture_error', windowId: 7 }]);
+});
+
 test('注入できたら待ちにする', async () => {
   const { session, worker, notify } = setup();
   await worker.startCapture({ tabId: 3, windowId: 7 }, 'shortcut');
@@ -141,6 +156,18 @@ const region = {
   rect: { x: 10, y: 20, w: 200, h: 200 },
   viewport: { w: 1280, h: 720 },
 } as const;
+
+test('撮影後に待ち状態を消せなければ画像を送らず失敗を通知する', async () => {
+  const { session, worker, sent } = setup();
+  await session.set({ [QR_CAPTURE_KEY]: waiting(3) });
+  session.remove.mockRejectedValueOnce(new Error('remove failed'));
+  await worker.handleMessage(region, pageSender(3));
+  expect(session.values[QR_CAPTURE_KEY]).toMatchObject({
+    state: 'failed',
+    reason: 'capture_error',
+  });
+  expect(sent).toEqual([{ type: 'QR_CAPTURE_FAILED', reason: 'capture_error', windowId: 7 }]);
+});
 
 test('選択が届いたら撮影し、画像を保存せずにサイドパネルへ渡して待ちを消す', async () => {
   const { qr, session, worker, sent } = setup();

@@ -1,3 +1,4 @@
+import { isValidOtpParams } from './otpParams';
 import {
   MAX_FOLDER_DEPTH,
   ROOT_ID,
@@ -516,7 +517,7 @@ export function addEntry(
   if (parent.kind !== 'folder') return err('INVALID_TARGET', parentId);
 
   const trimmed = normalizeName(init.name);
-  if (trimmed === null) return err('INVALID_TARGET');
+  if (trimmed === null || !isValidOtpParams(init.otp)) return err('INVALID_TARGET');
 
   const now = resolveNow(ctx);
   const id = resolveId(ctx);
@@ -665,6 +666,7 @@ export function updateEntry(
   const nextEntry: EntryNode = { ...node, name: nextName };
 
   if ('otp' in patch && patch.otp !== undefined) {
+    if (!isValidOtpParams(patch.otp)) return err('INVALID_TARGET', id);
     nextEntry.otp = { ...patch.otp };
     hasContentChange = true;
   }

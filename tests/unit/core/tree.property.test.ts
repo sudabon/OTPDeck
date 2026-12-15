@@ -366,7 +366,7 @@ describe('tree property tests', () => {
 
   test('生成器の統計で成功・各エラー種別・深さ 3 とゴミ箱到達の偏りを確認できる', () => {
     const seqArb = fc.array(opArb, { minLength: 15, maxLength: 35 });
-    const lines: string[] = [];
+    const observed = new Set<string>();
 
     fc.statistics(
       seqArb,
@@ -394,26 +394,29 @@ describe('tree property tests', () => {
             labels.add('state:depth3+trash');
           }
         }
+        for (const label of labels) observed.add(label);
         return Array.from(labels);
       },
       {
         numRuns: 300,
         logger: (line) => {
-          lines.push(line);
           process.stdout.write(`${line}\n`);
         },
       },
     );
 
-    const output = lines.join('\n');
-    expect(output).toContain('result:ok');
-    expect(output).toContain('err:NOT_FOUND');
-    expect(output).toContain('err:DEPTH_EXCEEDED');
-    expect(output).toContain('err:CYCLE');
-    expect(output).toContain('err:INVALID_TARGET');
-    expect(output).toContain('err:NOT_SAME_PARENT');
-    expect(output).toContain('state:depth3');
-    expect(output).toContain('state:trash');
-    expect(output).toContain('state:depth3+trash');
+    expect(observed).toEqual(
+      new Set([
+        'result:ok',
+        'err:NOT_FOUND',
+        'err:DEPTH_EXCEEDED',
+        'err:CYCLE',
+        'err:INVALID_TARGET',
+        'err:NOT_SAME_PARENT',
+        'state:depth3',
+        'state:trash',
+        'state:depth3+trash',
+      ]),
+    );
   });
 });

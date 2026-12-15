@@ -160,9 +160,12 @@ export function Browse({ store, headerActions }: BrowseProps) {
   const renamingId = useStore(store.browse, (s) => s.edit.renaming);
   const creatingFolder = useStore(store.browse, (s) => s.edit.creatingFolder);
 
-  const [rowMenu, setRowMenu] = useState<{ nodeId: NodeId; position: RowMenuPosition } | null>(
-    null,
-  );
+  const [rowMenu, setRowMenu] = useState<{
+    nodeId: NodeId;
+    position: RowMenuPosition;
+    recent: boolean;
+  } | null>(null);
+  const [renamingRecent, setRenamingRecent] = useState(false);
   const [editingEntryId, setEditingEntryId] = useState<NodeId | null>(null);
   const [moveTargetIds, setMoveTargetIds] = useState<NodeId[] | null>(null);
   const [deleteTargetIds, setDeleteTargetIds] = useState<NodeId[] | null>(null);
@@ -421,7 +424,11 @@ export function Browse({ store, headerActions }: BrowseProps) {
   }, [store]);
 
   const handleOpenRowMenu = useCallback((node: TreeNode, position: RowMenuPosition) => {
-    setRowMenu({ nodeId: node.id, position });
+    setRowMenu({ nodeId: node.id, position, recent: false });
+  }, []);
+
+  const handleOpenRecentMenu = useCallback((node: EntryNode, position: RowMenuPosition) => {
+    setRowMenu({ nodeId: node.id, position, recent: true });
   }, []);
 
   const handleCloseRowMenu = useCallback(() => {
@@ -463,7 +470,8 @@ export function Browse({ store, headerActions }: BrowseProps) {
   }, [store]);
 
   const handleStartRename = useCallback(
-    (nodeId: NodeId) => {
+    (nodeId: NodeId, recent = false) => {
+      setRenamingRecent(recent);
       store.browse.getState().startRenaming(nodeId);
     },
     [store],
@@ -674,7 +682,7 @@ export function Browse({ store, headerActions }: BrowseProps) {
 
       if (!draggedId) return;
       const latestVault = store.getSnapshot().vault;
-      // 他ウィンドウでドラッグ中の項目が消えていたら何もせずトーストも出さない（spec 10.1）
+      // 他ウィンドウでドラッグ中の項目が消えていたら何もせずトーストも出さない（06-add-hierarchy-editing タスク 10.1）
       if (!latestVault || !isOnTree(latestVault, draggedId)) return;
 
       const parsed = parseDropTarget(event.over?.id);
@@ -766,14 +774,14 @@ export function Browse({ store, headerActions }: BrowseProps) {
           onSelect: () => setExportId(node.id),
         },
       ],
-      onRename: (node) => store.browse.getState().startRenaming(node.id),
+      onRename: (node) => handleStartRename(node.id, rowMenu?.recent),
       onMove: (node) => setMoveTargetIds([node.id]),
       onDelete: (node) => setDeleteTargetIds([node.id]),
       onDissolveFolder: handleDissolveFolder,
       onSetEnvTag: handleSetEnvTag,
       onEditEntry: (node) => setEditingEntryId(node.id),
     }),
-    [store, handleDissolveFolder, handleSetEnvTag],
+    [handleStartRename, rowMenu, handleDissolveFolder, handleSetEnvTag],
   );
 
   const resolvedHeaderActions = useMemo<HeaderActionHandlers>(
@@ -935,6 +943,7 @@ export function Browse({ store, headerActions }: BrowseProps) {
         }
         const entry: EntryNode = child;
         const meta = entryMeta.get(entry.id);
+        const isRenaming = !renamingRecent && renamingId === entry.id;
         const commonProps = {
           rowKey: key,
           rowIndex,
@@ -957,8 +966,8 @@ export function Browse({ store, headerActions }: BrowseProps) {
           selected: selection.has(entry.id),
           onToggleSelect: handleToggleSelect,
           onStartRename: handleStartRename,
-          isRenaming: renamingId === entry.id,
-          renameSlot: renamingId === entry.id ? renderRenameSlot(entry) : undefined,
+          isRenaming,
+          renameSlot: isRenaming ? renderRenameSlot(entry) : undefined,
           onOpenMenu: handleOpenRowMenu,
         };
         return dndEnabled ? (
@@ -1041,6 +1050,7 @@ export function Browse({ store, headerActions }: BrowseProps) {
                     {recentEntries.map((entry, idx) => {
                       const key = `recent:${entry.id}`;
                       const meta = entryMeta.get(entry.id);
+                      const isRenaming = renamingRecent && renamingId === entry.id;
                       return (
                         <EntryRow
                           key={key}
@@ -1061,7 +1071,9 @@ export function Browse({ store, headerActions }: BrowseProps) {
                           onRowFocus={handleRowFocus}
                           onCopy={handleCopyCurrent}
                           onCopyNext={handleCopyNext}
-                          onOpenMenu={handleOpenRowMenu}
+                          isRenaming={isRenaming}
+                          renameSlot={isRenaming ? renderRenameSlot(entry) : undefined}
+                          onOpenMenu={handleOpenRecentMenu}
                         />
                       );
                     })}

@@ -23,7 +23,8 @@ export async function copyCode(
   let code: string;
   try {
     code = await store.codeCache.getCodeAt(node.id, node.otp, nowMs, offsetSteps);
-  } catch {
+  } catch (error) {
+    logger.error(error);
     store.browse.getState().showToast({
       message: 'コピーできませんでした',
       tone: 'error',
@@ -36,11 +37,15 @@ export async function copyCode(
     store.clock.getState().tickNow();
   }
 
-  const settings = await store.getSettings().catch(() => null);
+  const settings = await store.getSettings().catch((error) => {
+    logger.error(error);
+    return null;
+  });
   if (store.getSnapshot().status !== 'unlocked') return false;
   try {
     await navigator.clipboard.writeText(code);
-  } catch {
+  } catch (error) {
+    logger.error(error);
     store.browse.getState().showToast({
       message: 'コピーできませんでした',
       tone: 'error',

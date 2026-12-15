@@ -18,6 +18,23 @@ const password = 'test-vault-passphrase';
 const vault = createEmptyVault();
 const create = () => createVaultBlob(password, vault, 1000);
 
+test('復号したボールト内の不正な OTP を破損として扱う', async () => {
+  const data = addEntry(
+    vault,
+    ROOT_ID,
+    {
+      name: 'test',
+      otp: { secret: 'JBSWY3DPEHPK3PXP', algorithm: 'SHA1', digits: 6, period: 30 },
+    },
+    undefined,
+    { genId: () => 'entry' },
+  );
+  if (!data.ok || data.value.nodes.entry?.kind !== 'entry') throw new Error();
+  data.value.nodes.entry.otp.period = 0;
+  const blob = await createVaultBlob(password, data.value, 1000);
+  await expect(unlockVaultBlob(blob, password)).rejects.toBeInstanceOf(CorruptedVaultError);
+});
+
 test('保存形式とロック解除、ボールトごとの乱数', async () => {
   const blob = await create();
   expect(Object.keys(blob).sort()).toEqual([

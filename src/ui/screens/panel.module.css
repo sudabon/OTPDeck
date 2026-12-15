@@ -45,6 +45,15 @@
   margin-bottom: 22px;
 }
 
+.recovery {
+  margin-top: 20px;
+}
+
+.recovery summary {
+  color: var(--accent);
+  cursor: pointer;
+}
+
 .panel label {
   display: block;
   font-weight: 600;

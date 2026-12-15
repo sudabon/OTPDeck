@@ -50,6 +50,7 @@ export default defineBackground(() => {
         void qrCapture.handleMessage(msg, sender);
         return;
       case 'VAULT_LOCKED':
+      case 'CLIPBOARD_CLEAR_FAILED':
       case 'GET_PRINT_JOB':
         return;
       default:

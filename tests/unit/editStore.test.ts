@@ -38,6 +38,16 @@ function makeVault() {
 }
 
 describe('edit slice in store (2.2)', () => {
+  test('検索の開始・変更・解除で名前変更が別の行に引き継がれない', () => {
+    const browse = createBrowseStore();
+    const vault = makeVault();
+    for (const query of ['a', 'ab', '']) {
+      browse.getState().startRenaming('n1');
+      browse.getState().setSearchQuery(query, vault);
+      expect(browse.getState().edit.renaming).toBeNull();
+    }
+  });
+
   test('選択・範囲選択・各解除条件（フォルダ変更・検索開始・編集モードOFF）', () => {
     const v = makeVault();
     const browse = createBrowseStore();

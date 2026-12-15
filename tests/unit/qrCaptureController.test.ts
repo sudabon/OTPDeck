@@ -387,6 +387,20 @@ describe('結果の受け取り（6.4）', () => {
 });
 
 describe('ロック中の保留（7.1）', () => {
+  test('保留した QR の取り込みを開始できないときは再読み取りを案内する', async () => {
+    const { qr, store } = await setup();
+    await store.lockNow();
+    await qr.handleMessage(captured(), sw);
+    store.browse.setState({
+      startImport: () => {
+        throw new Error('import failed');
+      },
+    });
+    await store.unlock('password1234');
+    expect(qr.ui.getState().pendingCapture).toBeNull();
+    expect(qr.ui.getState().notice).toContain('もう一度QRコードを読み取ってください');
+  });
+
   test('ロック中の TOTP は保持し、2回目で上書き、読み取れなければ保持しない', async () => {
     const decode = vi.fn<() => Promise<DecodeOutcome>>();
     const { qr, store } = await setup({ decode });

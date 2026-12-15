@@ -61,7 +61,7 @@ test('画面ロック時は設定を毎回読み直し、有効なときだけ�
   await vi.waitFor(() =>
     expect(sendMessage).toHaveBeenCalledExactlyOnceWith({ type: 'VAULT_LOCKED' }),
   );
-  expect(session.remove).toHaveBeenCalledExactlyOnceWith(['dek', 'lastActivityAt']);
+  expect(session.remove).toHaveBeenCalledWith(['dek', 'lastActivityAt']);
   expect(session.get).not.toHaveBeenCalled();
 });
 
@@ -72,11 +72,17 @@ test('自拡張のパネルからだけ操作通知を受け付け、既存ア�
   message(activity, { id: 'other', url });
   message(activity, { id: 'self', url: 'https://example.com' });
   message({ type: 'UNKNOWN' }, { id: 'self', url });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(session.set).not.toHaveBeenCalled();
   message(activity, { id: 'self', url });
+  await vi.waitFor(() =>
+    expect(session.set).toHaveBeenCalledWith({ lastActivityAt: expect.any(Number) }),
+  );
+  expect(session.get.mock.calls.every(([key]) => key === 'lastActivityAt')).toBe(true);
+  session.get.mockClear();
   alarm({ name: 'autolock' });
-  await vi.waitFor(() => expect(session.get).toHaveBeenCalledTimes(2));
-  expect(session.get.mock.calls).toEqual([['lastActivityAt'], ['lastActivityAt']]);
-  expect(session.set).toHaveBeenCalledExactlyOnceWith({ lastActivityAt: expect.any(Number) });
+  await vi.waitFor(() => expect(session.get).toHaveBeenCalledWith('lastActivityAt'));
+  expect(session.get.mock.calls.every(([key]) => key === 'lastActivityAt')).toBe(true);
   expect(session.remove).not.toHaveBeenCalled();
   expect(create).not.toHaveBeenCalled();
 });

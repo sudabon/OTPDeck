@@ -1,4 +1,4 @@
-import { assertInvariants } from '../core/tree';
+import { parseVault } from '../core/parseVault';
 import type { Vault } from '../core/types';
 import { fromBase64, toBase64 } from './base64';
 import { DEFAULT_KDF_ITERATIONS, deriveKek } from './kdf';
@@ -122,9 +122,8 @@ export async function decryptVaultData(data: Ciphertext, dek: CryptoKey): Promis
   let bytes: Bytes | undefined;
   try {
     bytes = await open(dek, data, dataAAD);
-    const vault: Vault = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
-    if (vault.schemaVersion !== 1) throw new CorruptedVaultError();
-    assertInvariants(vault);
+    const vault = parseVault(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)));
+    if (!vault) throw new CorruptedVaultError();
     return vault;
   } catch {
     // JSON やツリーの検証エラーに含まれ得る平文を伝播させない。

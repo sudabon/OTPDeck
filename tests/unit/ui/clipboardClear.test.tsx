@@ -36,6 +36,19 @@ test('現在・次のコード・検索結果の Enter はコピー時点の設�
   expect(schedule.mock.calls).toEqual([[2], [2], [5]]);
 });
 
+test('保存済みの消去秒数が範囲外なら設定を上書きせずにコピー時に警告する', async () => {
+  const { store, local, setupUser, clipboardWrite } = await createUnlockedHarness(
+    createSmallVault().vault,
+  );
+  await local.set({ settings: { clipboardClearSeconds: 601 } });
+  const user = setupUser();
+  render(<Browse store={store} />);
+  await user.type(screen.getByRole('searchbox'), 'personal{Enter}');
+  expect(clipboardWrite).toHaveBeenCalledOnce();
+  expect(screen.getByTestId('toast').textContent).toContain('自動消去を予約できませんでした');
+  expect(local.values.settings).toEqual({ clipboardClearSeconds: 601 });
+});
+
 test('予約失敗時はパスと配色を保ち、コードを記録せずに警告する', async () => {
   const { vault, ids } = createSmallVault();
   const { store, local, setupUser, clipboardWrite } = await createUnlockedHarness(vault);

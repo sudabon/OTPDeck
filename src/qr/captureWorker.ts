@@ -1,3 +1,4 @@
+import { logger } from '../logging/logger';
 import {
   broadcast,
   isFromExtensionPage,
@@ -78,8 +79,18 @@ export function createQrCaptureWorker({
   }
 
   async function fail(base: QrCaptureBase, reason: QrCaptureFailure) {
-    await setQrCapture({ state: 'failed', reason, ...base, failedAt: now() }, session);
+    // 保存できない場合も、既に開いているパネルの待ちを解除する。
+    await setQrCapture({ state: 'failed', reason, ...base, failedAt: now() }, session).catch(
+      logger.error,
+    );
     await notify({ type: 'QR_CAPTURE_FAILED', reason, windowId: base.windowId });
+  }
+
+  async function unexpectedFailure(error: unknown, windowId: number) {
+    logger.error(error);
+    await notify({ type: 'QR_CAPTURE_FAILED', reason: 'capture_error', windowId }).catch(
+      logger.error,
+    );
   }
 
   function startCapture(target: Target, route: QrCaptureRoute) {
@@ -100,22 +111,28 @@ export function createQrCaptureWorker({
         });
         documentId = injected?.documentId;
       } catch {
-        // 注入できない理由は URL の一覧ではなく、注入の失敗そのもので判定する（D7）。
+        // 注入できない理由は URL の一覧ではなく、注入の失敗そのもので判定する（05-add-qr-region-capture D7）。
         await fail(base, await failureReason(route));
         return;
       }
       // 注入できてから待ちにする（範囲選択できないページで待ちの表示を出さない）。
-      await setQrCapture(
-        { state: 'waiting', ...base, ...(documentId !== undefined && { documentId }) },
-        session,
-      );
-    });
+      try {
+        await setQrCapture(
+          { state: 'waiting', ...base, ...(documentId !== undefined && { documentId }) },
+          session,
+        );
+      } catch (error) {
+        sendToTab(target.tabId, { type: 'CANCEL_QR_CAPTURE' });
+        logger.error(error);
+        await fail(base, 'capture_error');
+      }
+    }).catch((error) => unexpectedFailure(error, target.windowId));
   }
 
   /** ショートカットと右クリックメニュー: サイドパネルを開いてから範囲選択を始める。 */
   function openPanelAndStart(tab: chrome.tabs.Tab | undefined, route: QrCaptureRoute) {
     if (tab?.windowId === undefined) return;
-    // ユーザー操作として扱われるよう、await を挟まずに最初に開く（D2）。
+    // ユーザー操作として扱われるよう、await を挟まずに最初に開く（05-add-qr-region-capture D2）。
     chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {});
     if (tab.id === undefined) return;
     void startCapture({ tabId: tab.id, windowId: tab.windowId }, route);
@@ -123,8 +140,8 @@ export function createQrCaptureWorker({
 
   /** 待ちを終えて、ページ側のオーバーレイとサイドパネルの表示を片付ける。 */
   async function abandon(current: QrCaptureState) {
-    await clearQrCapture(session);
-    // 同じ文書のまま URL だけ変わった場合も、残ったオーバーレイを外す。
+    await clearQrCapture(session).catch(logger.error);
+    // パネルでキャンセルした場合はページ側にも中止を伝える。
     sendToTab(current.tabId, { type: 'CANCEL_QR_CAPTURE' });
     await notify({ type: 'QR_CAPTURE_CANCELLED', windowId: current.windowId });
   }
@@ -194,7 +211,13 @@ export function createQrCaptureWorker({
         await fail(base, 'capture_error');
         return;
       }
-      await clearQrCapture(session);
+      try {
+        await clearQrCapture(session);
+      } catch (error) {
+        logger.error(error);
+        await fail(base, 'capture_error');
+        return;
+      }
       // 画像はメッセージでだけ渡し、どこにも保存しない。受け手がいなければ捨てる。
       // 参照はこの関数のローカル変数だけなので、送信が終われば残らない。
       await notify({
@@ -245,16 +268,21 @@ export function createQrCaptureWorker({
   function handleMessage(msg: QrMsg, sender: chrome.runtime.MessageSender) {
     switch (msg.type) {
       case 'START_QR_CAPTURE':
-        return onStart(msg, sender);
+        return onStart(msg, sender).catch((error) => unexpectedFailure(error, msg.windowId));
       case 'CANCEL_QR_CAPTURE':
         return onCancelFromPanel(msg, sender);
       case 'QR_REGION_SELECTED':
-        return onRegionSelected(msg, sender);
+        return onRegionSelected(msg, sender).catch((error) => {
+          if (sender.tab) return unexpectedFailure(error, sender.tab.windowId);
+          logger.error(error);
+        });
       case 'QR_CAPTURE_CANCELLED':
         // ページ側（オーバーレイ）からの中止だけを、windowId を付けてサイドパネルへ中継する。
         if (sender.tab?.id === undefined || sender.frameId !== 0 || isFromExtensionPage(sender))
           return;
-        return onTabRemoved(sender.tab.id);
+        return onTabRemoved(sender.tab.id).catch((error) =>
+          unexpectedFailure(error, sender.tab!.windowId),
+        );
       case 'QR_CAPTURED':
       case 'QR_CAPTURE_FAILED':
         // サービスワーカーが送る側なので受け取らない。

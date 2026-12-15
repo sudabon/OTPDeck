@@ -1,5 +1,6 @@
 import { createStore } from 'zustand/vanilla';
 import { ROOT_ID, type NodeId } from '../core/types';
+import { logger } from '../logging/logger';
 import {
   isFromExtensionPage,
   isMsg,
@@ -47,7 +48,7 @@ export interface QrCaptureUiState {
   openedAt: NodeId;
   /** 失敗や読み取れなかったときの案内。 */
   notice: string | null;
-  /** ロック中に読み取った TOTP。メモリにだけ1件持つ（D12）。 */
+  /** ロック中に読み取った TOTP。メモリにだけ1件持つ（05-add-qr-region-capture D12）。 */
   pendingCapture: ImportRequest | null;
 }
 
@@ -217,7 +218,8 @@ export function createQrCaptureController(store: PanelStore, deps: QrCaptureDeps
       refs.image = await crop(refs.dataUrl!, msg.rect, msg.viewport);
       refs.dataUrl = null;
       result = interpretQrOutcome(await decode(refs.image));
-    } catch {
+    } catch (error) {
+      logger.error(error);
       result = { kind: 'message', message: QR_LOAD_FAILED_MESSAGE };
     } finally {
       // 撮影画像と切り抜いた画像への参照をすぐに捨てる。
@@ -246,7 +248,7 @@ export function createQrCaptureController(store: PanelStore, deps: QrCaptureDeps
     }
   }
 
-  /** 「QRを読み取る」ボタン。ユーザー操作の中で許可を求めるため、await を挟まずに呼ぶ（D8）。 */
+  /** 「QRを読み取る」ボタン。ユーザー操作の中で許可を求めるため、await を挟まずに呼ぶ（05-add-qr-region-capture D8）。 */
   function startFromButton() {
     let request: Promise<boolean>;
     try {
@@ -266,7 +268,8 @@ export function createQrCaptureController(store: PanelStore, deps: QrCaptureDeps
         beginWaiting();
         try {
           await send({ type: 'START_QR_CAPTURE', windowId: own });
-        } catch {
+        } catch (error) {
+          logger.error(error);
           endWaiting(QR_CAPTURE_ERROR_MESSAGE);
         }
       });
@@ -303,8 +306,14 @@ export function createQrCaptureController(store: PanelStore, deps: QrCaptureDeps
     const offUnlocked = store.onUnlocked(() => {
       const pending = ui.getState().pendingCapture;
       if (!pending) return;
-      ui.setState({ pendingCapture: null });
-      store.browse.getState().startImport(pending);
+      try {
+        store.browse.getState().startImport(pending);
+      } catch (error) {
+        logger.error(error);
+        endWaiting('取り込み画面を開けませんでした。もう一度QRコードを読み取ってください。');
+      } finally {
+        ui.setState({ pendingCapture: null });
+      }
     });
     // パネルの起動前に始まった待ちや、起動前に確定した失敗も表示する。
     void getQrCapture(session).then((value) => applyStoredState(value, true));

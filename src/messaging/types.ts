@@ -29,6 +29,7 @@ export type Msg =
     }
   | { type: 'QR_CAPTURE_FAILED'; reason: QrCaptureFailure; windowId: number }
   | { type: 'VAULT_LOCKED' }
+  | { type: 'CLIPBOARD_CLEAR_FAILED' }
   | { type: 'ACTIVITY' }
   | { type: 'GET_PRINT_JOB'; jobId: string };
 
@@ -46,6 +47,7 @@ export function isMsg(raw: unknown): raw is Msg {
   if (!isRecord(raw)) return false;
   switch (raw.type) {
     case 'VAULT_LOCKED':
+    case 'CLIPBOARD_CLEAR_FAILED':
     case 'ACTIVITY':
       return true;
     case 'START_QR_CAPTURE':

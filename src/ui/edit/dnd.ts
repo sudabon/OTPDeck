@@ -31,7 +31,7 @@ export function parseDropTarget(id: UniqueIdentifier | null | undefined): Parsed
 
 /**
  * ドラッグ中の項目について、候補となるフォルダ行・パンくずの各要素に move を試し適用し、
- * 移動できない要素の「ID -> 理由」マップを返す（design.md D4）。
+ * 移動できない要素の「ID -> 理由」マップを返す（06-add-hierarchy-editing D4）。
  */
 export function buildInvalidDropTargets(
   vault: Vault,
@@ -60,7 +60,7 @@ export function buildInvalidDropTargets(
 
 /**
  * pointerWithin で into: / crumb: に当たればそれを優先し、当たらなければ closestCenter で
- * 並べ替え位置を選ぶ独自衝突判定（design.md D3）。
+ * 並べ替え位置を選ぶ独自衝突判定（06-add-hierarchy-editing D3）。
  * キーボードドラッグ中は同一一覧内の並べ替えのみを対象にする。
  */
 export function createBrowseCollisionDetection(isKeyboardDrag: () => boolean): CollisionDetection {

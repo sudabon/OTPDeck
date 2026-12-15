@@ -2,7 +2,7 @@ import '../../src/ui/theme.css';
 import { createRoot } from 'react-dom/client';
 import { installErrorHandlers } from '../../src/logging/logger';
 import { createQrCaptureController } from '../../src/ui/qrCapture';
-import { Panel } from '../../src/ui/screens/Panel';
+import { Panel, PanelErrorBoundary } from '../../src/ui/screens/Panel';
 import { createPanelStore } from '../../src/ui/store';
 
 installErrorHandlers();
@@ -13,5 +13,9 @@ qr.connect();
 if (import.meta.env.DEV) {
   void import('../../src/dev/seed').then(({ installDevSeed }) => installDevSeed(store));
 }
-createRoot(document.getElementById('root')!).render(<Panel store={store} qr={qr} />);
+createRoot(document.getElementById('root')!).render(
+  <PanelErrorBoundary store={store}>
+    <Panel store={store} qr={qr} />
+  </PanelErrorBoundary>,
+);
 void store.initialize();

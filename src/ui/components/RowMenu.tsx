@@ -23,7 +23,7 @@ export interface RowMenuActionHandlers {
   onDissolveFolder: (folder: FolderNode) => void;
   onSetEnvTag: (folder: FolderNode, tag: EnvTag | undefined) => void;
   onEditEntry: (node: TreeNode) => void;
-  /** 07 等がノード種別ごとに追加項目を差し込むための拡張ポイント */
+  /** ノード種別に応じた QR 書き出しなどのメニュー項目。 */
   extraItems?: (node: TreeNode) => RowMenuItemDef[];
 }
 

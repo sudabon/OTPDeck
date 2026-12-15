@@ -131,10 +131,11 @@ test.describe('DnD 並べ替え・別階層移動・無効ドロップ先・自�
     await panel.mouse.up();
 
     await expect(panel.getByText('このフォルダは空です')).toBeVisible();
-    // @dnd-kit PointerSensor は detach() 後 50ms 間 document の click を capture 段階で抑止する
-    await panel.waitForTimeout(80);
-    await panel.getByRole('button', { name: 'サービスA', exact: true }).click();
-    await expect.poll(() => getFolderListNames(panel)).toEqual(['viewer', 'stg', 'admin']);
+    // ドロップ直後は PointerSensor がクリックを抑止するので、移動先の表示を確認する。
+    await expect(async () => {
+      await panel.getByRole('button', { name: 'サービスA', exact: true }).click({ timeout: 500 });
+      expect(await getFolderListNames(panel)).toEqual(['viewer', 'stg', 'admin']);
+    }).toPass({ timeout: 5000 });
   });
 
   test('6.4 & 6.5 無効ドロップ先（薄表示・ツールチップ・rev不変・自動展開しない）と800ms自動展開', async ({
@@ -194,7 +195,6 @@ test.describe('DnD 並べ替え・別階層移動・無効ドロップ先・自�
     await expect(panel.getByTestId(`folder-row-${serviceBId}`)).toBeVisible();
 
     // 6.5 (b) 800ms 以上留まるとサービスAが開き、中の prod へそのままドロップできる
-    await panel.waitForTimeout(700);
     await expect.poll(() => getFolderListNames(panel)).toEqual(['prod']);
     const prodId = await getRowIdByName(panel, 'prod');
     const prodBox = (await panel.getByTestId(`folder-row-${prodId}`).boundingBox())!;
@@ -207,9 +207,10 @@ test.describe('DnD 並べ替え・別階層移動・無効ドロップ先・自�
     );
 
     // ホームへ戻り、deepMovable（高さ2）をドラッグして サービスB の中へ自動展開で入り、sub1（深さ2）に重ねる → 無効（2+2>3）
-    // @dnd-kit PointerSensor は detach() 後 50ms 間 document の click を capture 段階で抑止する
-    await panel.waitForTimeout(80);
-    await panel.getByRole('button', { name: 'ホーム' }).click();
+    await expect(async () => {
+      await panel.getByRole('button', { name: 'ホーム' }).click({ timeout: 500 });
+      expect(await panel.getByTestId(`row-menu-button-${deepId}`).isVisible()).toBe(true);
+    }).toPass({ timeout: 5000 });
     await panel.getByTestId(`row-menu-button-${deepId}`).click();
     await panel.getByRole('menuitem', { name: '移動…' }).click();
     await panel.getByTestId(`folder-picker-item-${serviceBId}`).click();

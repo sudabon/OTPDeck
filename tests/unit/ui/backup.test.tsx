@@ -60,7 +60,7 @@ test('暗号化の照合、不一致、長さ、日付', async () => {
   await auth('no');
   expect(screen.getByText('パスワードが違います')).toBeTruthy();
   await auth();
-  change(label, '1234567');
+  change(label, '123456🔒');
   click('書き出す');
   expect(screen.getByText('8文字以上で入力してください')).toBeTruthy();
   change(label, password);

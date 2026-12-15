@@ -13,6 +13,8 @@ import {
 } from '../../core/folderPicker';
 import { createFolder, isOnTree } from '../../core/tree';
 import { ROOT_ID, type NodeId } from '../../core/types';
+import { logger } from '../../logging/logger';
+import { LockedError } from '../../storage/vaultRepo';
 import { CYCLE_REASON, DEPTH_EXCEEDED_REASON, DUPLICATE_FOLDER_WARNING } from '../importMessages';
 import type { PanelStore } from '../store';
 import styles from './FolderPicker.module.css';
@@ -161,6 +163,10 @@ export function FolderPicker({
       }
       setCreating(false);
       setNewFolderName('');
+    } catch (error) {
+      if (error instanceof LockedError) return;
+      logger.error(error);
+      setCreateError('フォルダを作成できませんでした');
     } finally {
       setSavingFolder(false);
     }

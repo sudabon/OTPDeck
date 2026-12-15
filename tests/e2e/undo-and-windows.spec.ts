@@ -63,8 +63,7 @@ test.describe('元に戻す・他ウィンドウとの整合・交互編集 (9.1
     await panel.getByTestId('rename-input').fill('フォルダ2再');
     await panel.getByTestId('rename-input').press('Enter');
     await expect(panel.getByTestId('toast')).toContainText('名前を変更しました');
-    await panel.waitForTimeout(6300);
-    await expect(panel.getByTestId('toast')).toHaveCount(0);
+    await expect(panel.getByTestId('toast')).toHaveCount(0, { timeout: 8500 });
 
     // 9.6 フォルダを作成して開き、その中から作成を元に戻すと親フォルダ（ホーム）の一覧に戻る
     await createFolderViaUi(panel, '一時フォルダ');

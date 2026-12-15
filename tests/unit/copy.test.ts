@@ -69,12 +69,17 @@ test('copyCode は区切りを含まない数字だけを渡し、境界直後�
   expect(store.browse.getState().pendingLastUsed.get(ids.prodAdmin)).toBe(30_050);
 });
 
-test('クリップボードへの書き込みが失敗したらエラーのトーストだけ出し最終使用時刻を更新しない', async () => {
+test('クリップボードへの書き込みが失敗したらコードを伏せて記録し最終使用時刻を更新しない', async () => {
   const { store, ids, writeText } = await setupCopyTest(10_000);
-  writeText.mockRejectedValueOnce(new Error('Permission denied'));
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  writeText.mockRejectedValueOnce(new Error('Permission denied: 123456'));
 
   const ok = await copyCode(store, ids.prodAdmin, 'current', 10_000);
   expect(ok).toBe(false);
+  expect(log).toHaveBeenCalledWith(
+    expect.objectContaining({ message: 'Permission denied: [REDACTED]' }),
+  );
+  expect(JSON.stringify(log.mock.calls)).not.toContain('123456');
   expect(store.browse.getState().toast).toMatchObject({
     message: 'コピーできませんでした',
     tone: 'error',

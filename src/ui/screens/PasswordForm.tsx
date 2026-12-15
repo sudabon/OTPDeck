@@ -1,4 +1,6 @@
 import { useRef, useState, type FormEvent } from 'react';
+import { WrongPasswordError } from '../../crypto/vaultCrypto';
+import { logger } from '../../logging/logger';
 import { errorMessage } from '../store';
 import { useInitialFocus } from '../focus';
 import styles from './panel.module.css';
@@ -39,6 +41,7 @@ export function PasswordForm({ mode, submit, cancel }: Props) {
     try {
       await submit(password, current);
     } catch (error) {
+      if (!(error instanceof WrongPasswordError)) logger.error(error);
       setError(errorMessage(error));
       if (changing) setCurrent('');
       else setPassword('');

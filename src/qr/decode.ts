@@ -1,6 +1,6 @@
 import jsQR, { type QRCode as JsQrCode } from 'jsqr';
 
-// タスク 1.1 の実機確認結果に応じて組み込み検出の段を切り替えられる定数
+// 利用可能な環境では jsQR の前に BarcodeDetector を試す。
 export const USE_NATIVE_BARCODE_DETECTOR = true;
 export const MAX_UPSCALE_LONG_EDGE = 2048;
 const MAX_JSQR_SCANS = 4;

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { addEntry, createEmptyVault, createFolder } from '../../../src/core/tree';
+import { addEntry, createEmptyVault, createFolder, updateEntry } from '../../../src/core/tree';
 import {
   ROOT_ID,
   type FolderNode,
@@ -25,6 +25,46 @@ function unwrap(res: Result<Vault, TreeError>): Vault {
 }
 
 describe('フォルダ作成・名前変更・環境タグ (4.1–4.4)', () => {
+  test('最近使った行と一覧の両方にある場合も操作した行だけで名前を変更する', async () => {
+    const { vault, ids } = createSmallVault();
+    const recent = unwrap(updateEntry(vault, ids.personal, { lastUsedAt: 2000 }));
+    const { store, setupUser, disconnect } = await createUnlockedHarness(
+      unwrap(updateEntry(recent, ids.prodAdmin, { lastUsedAt: 1000 })),
+    );
+    const user = setupUser();
+    render(<Panel store={store} />);
+    for (const [list, id] of [
+      ['recent-list', ids.personal],
+      ['folder-list', ids.personal],
+      ['recent-list', ids.prodAdmin],
+    ] as const) {
+      const rows = within(screen.getByTestId(list));
+      await user.click(rows.getByTestId(`row-menu-button-${id}`));
+      await user.click(screen.getByRole('menuitem', { name: '名前を変更' }));
+      expect(screen.getByTestId('rename-input')).toBe(rows.getByTestId('rename-input'));
+      await user.keyboard('{Escape}');
+    }
+    const renameAdmin = async () => {
+      const rows = within(screen.getByTestId('recent-list'));
+      await user.click(rows.getByTestId(`row-menu-button-${ids.prodAdmin}`));
+      await user.click(screen.getByRole('menuitem', { name: '名前を変更' }));
+      return rows.getByTestId('rename-input');
+    };
+    await renameAdmin();
+    const search = screen.getByRole('searchbox');
+    await user.type(search, 'admin');
+    expect(document.activeElement).toBe(search);
+    expect(screen.queryByTestId('rename-input')).toBeNull();
+    expect(store.getSnapshot().vault?.nodes[ids.prodAdmin]?.name).toBe('admin');
+    await user.clear(search);
+    await user.clear(await renameAdmin());
+    await user.keyboard('updated{Enter}');
+    await waitFor(() =>
+      expect(store.getSnapshot().vault?.nodes[ids.prodAdmin]?.name).toBe('updated'),
+    );
+    disconnect();
+  });
+
   test('4.1 & 4.2 フォルダ作成・深さ別プレースホルダ・空名禁止・重複警告・環境タグ提案と1回Undo・深さ3無効', async () => {
     const { vault, ids } = createSmallVault();
     const { store, setupUser, disconnect } = await createUnlockedHarness(vault);

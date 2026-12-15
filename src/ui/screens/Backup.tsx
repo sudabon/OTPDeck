@@ -5,6 +5,7 @@ import { isOnTree, countEntries } from '../../core/tree';
 import { ROOT_ID, type FolderNode, type Vault } from '../../core/types';
 import { buildUriList } from '../../core/uriList';
 import { decryptBackup, encryptBackup } from '../../crypto/backupCrypto';
+import { logger } from '../../logging/logger';
 import { ConfirmDialog } from '../dialogs/ConfirmDialog';
 import { ExportFrame } from '../dialogs/ExportFrame';
 import { ExportPrompt, prompts } from '../dialogs/ExportPrompt';
@@ -64,7 +65,8 @@ export function Backup({ store, vault }: { store: PanelStore; vault: Vault }) {
     setError('');
     try {
       await action();
-    } catch {
+    } catch (error) {
+      logger.error(error);
       if (active.current) setError('処理に失敗しました。もう一度お試しください。');
     } finally {
       saving.current = false;
@@ -73,7 +75,7 @@ export function Backup({ store, vault }: { store: PanelStore; vault: Vault }) {
   }
   function submit() {
     if (step === 'encrypt') {
-      if (password.length < 8) {
+      if ([...password].length < 8) {
         setError('8文字以上で入力してください');
         return;
       }

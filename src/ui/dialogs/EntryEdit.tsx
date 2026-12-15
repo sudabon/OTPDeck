@@ -54,7 +54,7 @@ export function EntryEdit({ store, entryId, onClose, fallback }: EntryEditProps)
   const [confirmTrashOpen, setConfirmTrashOpen] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  // D9: 新しいシークレット入力欄は非制御 input にし、DOM の value 属性に同期されないようにする
+  // 06-add-hierarchy-editing D9: 新しいシークレット入力欄は非制御 input にし、DOM の value 属性に同期されないようにする
   const newSecretRef = useRef<HTMLInputElement | null>(null);
 
   const onCloseRef = useRef(onClose);
@@ -188,7 +188,7 @@ export function EntryEdit({ store, entryId, onClose, fallback }: EntryEditProps)
 
   const stopReveal = () => setRevealingSecret(false);
 
-  // D9: 押している間だけストアのボールトから直接読んで描画する
+  // 06-add-hierarchy-editing D9: 押している間だけストアのボールトから直接読んで描画する
   const displayedSecret = revealingSecret ? entry.otp.secret : '••••••••••••';
 
   return (

@@ -156,6 +156,26 @@ test('送信元を検証し、自拡張のページからのロック通知の�
   expect(messages.size).toBe(0);
 });
 
+test('自拡張のオフスクリーン文書からだけクリップボード消去失敗の通知を受け付ける', async () => {
+  const { panel, messages } = fixture();
+  const store = panel();
+  const disconnect = store.connect();
+  await store.setup(password);
+  const send = (id: string, url: string) => {
+    for (const fn of messages) fn({ type: 'CLIPBOARD_CLEAR_FAILED' }, { id, url });
+  };
+  const url = origin + '/offscreen.html#s=5';
+  send('other', url);
+  send('self', origin + '/offscreen.html.txt');
+  expect(store.browse.getState().toast).toBeNull();
+  send('self', url);
+  expect(store.browse.getState().toast?.message).toContain('自動消去に失敗');
+  await store.lockNow();
+  send('self', url);
+  expect(store.getSnapshot().notice).toContain('自動消去に失敗');
+  disconnect();
+});
+
 test('起動時の読み込み中にロックが届いても loading に残らない', async () => {
   const { panel, messages } = fixture();
   const a = panel();

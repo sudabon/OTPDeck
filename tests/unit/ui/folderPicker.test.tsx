@@ -9,6 +9,8 @@ import {
   type TreeError,
   type Vault,
 } from '../../../src/core/types';
+import { logger } from '../../../src/logging/logger';
+import { LockedError } from '../../../src/storage/vaultRepo';
 import { FolderPicker } from '../../../src/ui/dialogs/FolderPicker';
 import { Panel } from '../../../src/ui/screens/Panel';
 import { createSmallVault } from '../../fixtures/vaults';
@@ -27,6 +29,40 @@ function unwrap(res: Result<Vault, TreeError>): Vault {
 }
 
 describe('FolderPicker (8.1–8.4)', () => {
+  test('新規フォルダの保存失敗を表示して再試行でき、ロックによる中断は通知しない', async () => {
+    const { store, local, setupUser, disconnect } = await createUnlockedHarness();
+    const user = setupUser();
+    const log = vi.spyOn(logger, 'error').mockImplementation(() => {});
+    render(
+      <FolderPicker
+        store={store}
+        initialFolderId={ROOT_ID}
+        placement={{ kind: 'entry' }}
+        onSelect={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: '+ 新しいフォルダ' }));
+    await user.type(screen.getByLabelText('新しいフォルダ名'), 'test');
+    const create = screen.getByRole('button', { name: '作成' });
+    const error = new Error('Storage unavailable');
+    local.set.mockRejectedValueOnce(error);
+    await user.click(create);
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'フォルダを作成できませんでした',
+    );
+    expect(log).toHaveBeenCalledWith(error);
+    log.mockClear();
+    local.set.mockRejectedValueOnce(new LockedError());
+    await user.click(create);
+    await waitFor(() => expect(create.hasAttribute('disabled')).toBe(false));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(log).not.toHaveBeenCalled();
+    await user.click(create);
+    expect(await screen.findByText('test')).toBeTruthy();
+    disconnect();
+  });
+
   test('初期フォルダ展開と選択、展開/折りたたみ、ゴミ箱除外、新しいフォルダ作成（同名警告・深さ3禁止・キャンセル後も残る）', async () => {
     let seq = 0;
     const ctx = () => ({ now: 1000 + seq, genId: () => `fp-${++seq}` });

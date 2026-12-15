@@ -14,10 +14,13 @@ export default defineConfig({
     maxWorkers: '50%',
     coverage: {
       provider: 'v8',
-      include: ['src/core/**'],
+      include: ['src/core/**', 'src/crypto/**', 'src/storage/**', 'entrypoints/**/*.{ts,tsx}'],
       reporter: ['text'],
       thresholds: {
-        lines: 90,
+        'src/core/**': { lines: 90 },
+        'src/crypto/**': { lines: 90 },
+        'src/storage/**': { lines: 90 },
+        'entrypoints/**': { lines: 80 },
       },
     },
     projects: [

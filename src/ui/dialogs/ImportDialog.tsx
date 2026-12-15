@@ -20,6 +20,7 @@ import {
 import { applyImport } from '../../core/importOp';
 import { parsePeriodInput } from '../../core/otpParams';
 import { secondsRemaining } from '../../core/totp';
+import { logger } from '../../logging/logger';
 import { folderDepth, getPath } from '../../core/tree';
 import {
   ROOT_ID,
@@ -302,7 +303,8 @@ export function ImportDialog({ store, request }: ImportDialogProps) {
         browseState.openFolder(savedOutcome.targetFolderId, store.getSnapshot().vault);
         browseState.highlightEntry(savedOutcome.entryId);
       }
-    } catch {
+    } catch (error) {
+      logger.error(error);
       setSaveError('保存に失敗しました。もう一度お試しください');
     } finally {
       setSaving(false);

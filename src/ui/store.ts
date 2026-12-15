@@ -24,6 +24,7 @@ import {
   unlockVaultBlob,
   verifyVaultPassword,
 } from '../crypto/vaultCrypto';
+import { logger } from '../logging/logger';
 import {
   assertNever,
   broadcast,
@@ -43,8 +44,8 @@ import {
 import {
   AlreadyExistsError,
   createVaultRepo,
+  LockedError,
   VAULT_LOCK,
-  type VaultState,
   type RepoOptions,
 } from '../storage/vaultRepo';
 import { createClockStore, type ClockStore } from './clock';
@@ -275,7 +276,7 @@ export function createBrowseStore() {
     }
   }
 
-  return createStore<BrowseState>((set, get) => ({
+  const initialState = () => ({
     currentFolderId: ROOT_ID,
     folderTrail: [ROOT_ID],
     searchQuery: '',
@@ -283,10 +284,10 @@ export function createBrowseStore() {
     toast: null,
     overlayStack: [],
     pendingLastUsed: new Map<NodeId, number>(),
-    activeImportScreen: 'none',
+    activeImportScreen: 'none' as const,
     manualOpenedAt: ROOT_ID,
     pendingImport: null,
-    pendingImportSeq: 0,
+    pendingImportSeq: importSeq,
     bulkImportResult: null,
     highlightedId: null,
     qrExport: null,
@@ -294,6 +295,10 @@ export function createBrowseStore() {
     settingsPage: null,
     trashOpen: false,
     edit: createInitialEditSlice(),
+  });
+
+  return createStore<BrowseState>((set, get) => ({
+    ...initialState(),
 
     openFolder(folderId, vault) {
       const nextTrail = buildFolderTrail(vault, folderId);
@@ -382,21 +387,23 @@ export function createBrowseStore() {
         const isSearching = query.trim().length > 0;
         const shouldRefreshRecent =
           wasSearching && !isSearching && state.currentFolderId === ROOT_ID && Boolean(vault);
-        const shouldClearSelection =
-          query.length > 0 &&
-          (state.edit.selection.size > 0 ||
-            state.edit.anchorId !== null ||
-            state.edit.creatingFolder);
+        const shouldClearEdit =
+          state.edit.renaming !== null ||
+          (query.length > 0 &&
+            (state.edit.selection.size > 0 ||
+              state.edit.anchorId !== null ||
+              state.edit.creatingFolder));
         return {
           searchQuery: query,
           recentSnapshot: shouldRefreshRecent
             ? computeRecentIds(vault, state.pendingLastUsed)
             : state.recentSnapshot,
-          edit: shouldClearSelection
+          edit: shouldClearEdit
             ? {
                 ...state.edit,
                 selection: new Set<NodeId>(),
                 anchorId: null,
+                renaming: null,
                 creatingFolder: false,
               }
             : state.edit,
@@ -767,36 +774,21 @@ export function createBrowseStore() {
 
     reset() {
       cancelHighlightTimer();
-      set({
-        currentFolderId: ROOT_ID,
-        folderTrail: [ROOT_ID],
-        searchQuery: '',
-        recentSnapshot: [],
-        toast: null,
-        overlayStack: [],
-        pendingLastUsed: new Map<NodeId, number>(),
-        activeImportScreen: 'none',
-        manualOpenedAt: ROOT_ID,
-        pendingImport: null,
-        bulkImportResult: null,
-        highlightedId: null,
-        qrExport: null,
-        backupOpen: false,
-        settingsPage: null,
-        trashOpen: false,
-        edit: createInitialEditSlice(),
-      });
+      set(initialState());
     },
   }));
 }
 
 export type BrowseStore = ReturnType<typeof createBrowseStore>;
 
-interface PanelState extends VaultState {
-  status: 'loading' | 'setup' | 'locked' | 'unlocked' | 'unsupported';
+const cleared = { vault: null, dek: null, rev: null };
+type PanelState = {
   notice: string | null;
   settings: Settings;
-}
+} & (
+  | { status: 'unlocked'; vault: Vault; dek: CryptoKey; rev: number }
+  | ({ status: 'loading' | 'setup' | 'locked' | 'unsupported' | 'error' } & typeof cleared)
+);
 
 interface Options extends RepoOptions {
   session?: StorageArea;
@@ -806,13 +798,16 @@ interface Options extends RepoOptions {
   lastUsedDebounceMs?: number;
 }
 
-const cleared = { vault: null, dek: null, rev: null };
 const existing = 'ボールトは既に作成されています。';
+
+function logUnexpectedError(error: unknown) {
+  if (!(error instanceof LockedError || error instanceof WrongPasswordError)) logger.error(error);
+}
 
 export function errorMessage(error: unknown) {
   if (error instanceof WrongPasswordError) return 'パスワードが違います';
   if (error instanceof CorruptedVaultError)
-    return 'ボールトが破損しています。バックアップから復元してください';
+    return 'ボールトが破損しています。別の Chrome プロファイルでバックアップを復元してください。';
   return '処理に失敗しました。もう一度お試しください。';
 }
 
@@ -852,6 +847,7 @@ export function createPanelStore({
     for (const listener of listeners) listener();
   }
   function update(vault: Vault, rev: number) {
+    if (state.status !== 'unlocked') return;
     browse.getState().reconcileVault(vault);
     codeCache.syncWithVault(vault);
     publish({ ...state, vault, rev });
@@ -914,7 +910,7 @@ export function createPanelStore({
     cancelLastUsedTimer();
     lastUsedTimer = setTimeout(() => {
       lastUsedTimer = null;
-      void flushLastUsed().catch(() => {});
+      void flushLastUsed().catch(logUnexpectedError);
     }, lastUsedDebounceMs);
   }
 
@@ -927,8 +923,9 @@ export function createPanelStore({
     for (const hook of unlockedHooks) {
       try {
         hook();
-      } catch {
+      } catch (error) {
         // 1件が失敗しても残りを実行する。
+        logger.error(error);
       }
     }
   }
@@ -938,13 +935,8 @@ export function createPanelStore({
     return () => cleanups.delete(fn);
   }
 
-  // D2 / D5: ロック時に編集状態（editMode・選択・undo）とトーストを確実に破棄する。
   onLock(clearDownloads);
   onLock(printJobs.clear);
-  onLock(() => {
-    browse.getState().resetEdit();
-    browse.getState().dismissToast();
-  });
 
   async function verifyPassword(password: string): Promise<boolean> {
     const blob = await repo.readBlob();
@@ -975,8 +967,9 @@ export function createPanelStore({
     for (const cleanup of cleanups) {
       try {
         cleanup();
-      } catch {
+      } catch (error) {
         // 1件が失敗しても残りのキャッシュをすべて破棄する。
+        logger.error(error);
       }
     }
     publish(state);
@@ -985,8 +978,9 @@ export function createPanelStore({
   async function lockNow() {
     try {
       await flushLastUsed();
-    } catch {
+    } catch (error) {
       // 保存に失敗しても手動ロックは止めない。
+      logUnexpectedError(error);
     }
     await lockVault(session, notify, withLock);
     lockLocal();
@@ -997,7 +991,9 @@ export function createPanelStore({
     if (error instanceof UnsupportedFormatError) {
       publish({ ...state, status: 'unsupported', ...cleared, notice: null });
     } else {
-      publish({ ...state, status: 'locked', ...cleared, notice: errorMessage(error) });
+      logUnexpectedError(error);
+      const status = error instanceof CorruptedVaultError ? 'locked' : 'error';
+      publish({ ...state, status, ...cleared, notice: errorMessage(error) });
     }
   }
 
@@ -1005,14 +1001,16 @@ export function createPanelStore({
     try {
       const settings = await getSettings(local);
       publish({ ...state, settings });
-    } catch {
+    } catch (error) {
       // 読み取り失敗時は既定値を維持する。
+      logger.error(error);
     }
   }
 
   // 起動・他のパネルの解除・新規作成時に保存済みの状態と同期する。
   function initialize(notice: string | null = null) {
     const start = generation;
+    if (state.status === 'error') publish({ ...state, status: 'loading', notice: null });
     void loadSettings();
     return withLock(VAULT_LOCK, async () => {
       if (start !== generation || state.status === 'unlocked') return;
@@ -1057,7 +1055,7 @@ export function createPanelStore({
       if (blob.kdf.iterations < iterations) {
         // 画面更新を先に行い、失敗時は次回の解除で再試行する。
         setTimeout(() => {
-          if (state.dek === dek) void repo.upgradeIterations(password).catch(() => {});
+          if (state.dek === dek) void repo.upgradeIterations(password).catch(logUnexpectedError);
         }, 0);
       }
     }).catch((error) => {
@@ -1091,6 +1089,16 @@ export function createPanelStore({
       case 'VAULT_LOCKED':
         if (isFromExtensionPage(sender)) lockLocal();
         return;
+      case 'CLIPBOARD_CLEAR_FAILED': {
+        if (sender.url?.split('#', 1)[0] !== chrome.runtime.getURL('/offscreen.html')) return;
+        const message = 'クリップボードの自動消去に失敗しました。手動で消去してください。';
+        if (state.status === 'unlocked') {
+          browse.getState().showToast({ message, tone: 'error', durationMs: 5000 });
+        } else if (state.status === 'locked' && !state.notice) {
+          publish({ ...state, notice: message });
+        }
+        return;
+      }
       case 'ACTIVITY':
       case 'START_QR_CAPTURE':
       case 'CANCEL_QR_CAPTURE':

@@ -1,5 +1,4 @@
-import { isValidOtpParams } from '../core/otpParams';
-import { assertInvariants } from '../core/tree';
+import { parseVault } from '../core/parseVault';
 import type { Result, Vault } from '../core/types';
 import { fromBase64, toBase64 } from './base64';
 import { deriveKek, DEFAULT_KDF_ITERATIONS } from './kdf';
@@ -36,44 +35,6 @@ export async function encryptBackup(
   }
 }
 
-function validContent(v: Vault) {
-  if (v.schemaVersion !== 1 || Array.isArray(v.nodes)) return false;
-  for (const n of Object.values(v.nodes)) {
-    if (
-      typeof n.id !== 'string' ||
-      !n.id ||
-      n.id in Object.prototype ||
-      typeof n.name !== 'string' ||
-      !Number.isFinite(n.createdAt) ||
-      !Number.isFinite(n.updatedAt) ||
-      (n.deletedAt !== undefined && !Number.isFinite(n.deletedAt)) ||
-      (n.parentId !== null && typeof n.parentId !== 'string') ||
-      (n.deletedFrom !== undefined && typeof n.deletedFrom !== 'string')
-    )
-      return false;
-    if (n.kind === 'folder') {
-      if (
-        !Array.isArray(n.children) ||
-        !n.children.every((id) => typeof id === 'string') ||
-        (n.envTag !== undefined && !['prod', 'stg', 'dev', 'other'].includes(n.envTag))
-      )
-        return false;
-    } else {
-      if (
-        n.kind !== 'entry' ||
-        [n.issuer, n.account, n.note, n.sourceOrigin].some(
-          (s) => s !== undefined && typeof s !== 'string',
-        ) ||
-        (n.lastUsedAt !== undefined && !Number.isFinite(n.lastUsedAt))
-      )
-        return false;
-      if (!isValidOtpParams(n.otp)) return false;
-    }
-  }
-  assertInvariants(v);
-  return true;
-}
-
 export async function decryptBackup(
   text: string,
   password: string,
@@ -108,8 +69,8 @@ export async function decryptBackup(
     );
     failure = 'INVALID_CONTENT';
     try {
-      const value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as Vault;
-      if (validContent(value)) return { ok: true, value };
+      const value = parseVault(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)));
+      if (value) return { ok: true, value };
     } finally {
       bytes.fill(0);
     }
