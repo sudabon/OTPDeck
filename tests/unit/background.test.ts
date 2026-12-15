@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import background from '../../entrypoints/background';
+import { logger } from '../../src/logging/logger';
 import { fakeLock, fakeStorage } from './fakeStorage';
 import { fakeQrChrome } from './helpers/fakeChrome';
 
@@ -26,6 +27,7 @@ function startWorker(options: { existingAlarm?: boolean } = {}) {
       onMessage,
       sendMessage,
       onInstalled: qr.runtime.onInstalled,
+      getContexts: qr.runtime.getContexts,
     },
     storage: { local, session },
     alarms: {
@@ -192,4 +194,40 @@ test('自動ロックのアラーム未登録時に作成し、無操作時間�
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(session.remove).toHaveBeenCalledTimes(1);
   expect(sendMessage).toHaveBeenCalledTimes(1);
+});
+
+test('設定読み取りが失敗した場合は安全側に倒して自動ロック・画面ロックを実行する', async () => {
+  const { local, session, sendMessage, alarm, idle } = startWorker();
+  const errorSpy = vi.spyOn(logger, 'error').mockImplementation(() => {});
+  const err = new Error('storage local failed');
+
+  // 1. アラーム発火時に getSettings() が失敗してもロックする
+  session.values.dek = 'AAAA';
+  session.values.lastActivityAt = Date.now();
+  local.get.mockRejectedValueOnce(err);
+  alarm({ name: 'autolock' });
+  await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
+  expect(session.remove).toHaveBeenCalledWith(['dek', 'lastActivityAt']);
+  expect(errorSpy).toHaveBeenCalledWith(err);
+
+  // 2. idle が 'idle' のときは設定失敗してもロックしない
+  session.remove.mockClear();
+  sendMessage.mockClear();
+  errorSpy.mockClear();
+  local.get.mockRejectedValueOnce(err);
+  idle('idle');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(session.remove).not.toHaveBeenCalled();
+
+  // 3. idle が 'locked' のときに getSettings() が失敗しても安全側に倒してロックする
+  session.values.dek = 'BBBB';
+  session.values.lastActivityAt = Date.now();
+  local.get.mockRejectedValueOnce(err);
+  idle('locked');
+  await vi.waitFor(() =>
+    expect(sendMessage).toHaveBeenCalledExactlyOnceWith({ type: 'VAULT_LOCKED' }),
+  );
+  expect(session.remove).toHaveBeenCalledWith(['dek', 'lastActivityAt']);
+  expect(errorSpy).toHaveBeenCalledWith(err);
+  errorSpy.mockRestore();
 });

@@ -65,7 +65,7 @@ TOTPを「サービス > 環境 > ロール」の階層で整理し、画面上�
 | --- | --- | --- |
 | ビルド | [WXT](https://wxt.dev/entrypoints/sidepanel) + Vite + TypeScript(strict) | MV3のmanifest生成、サイドパネルとコンテンツスクリプトのエントリポイントを標準サポート |
 | UI | React 19 + CSS Modules(CSS変数でライト/ダーク対応) | 実行時依存を増やさない |
-| 状態管理 | React の `useSyncExternalStore` | 依存を追加せず、React外(メッセージ受信)からもストアを更新できる |
+| 状態管理 | Zustand + React の `useSyncExternalStore` | React 外（メッセージ受信やストレージ変更）からもストアを更新できる |
 | DnD | @dnd-kit/core + @dnd-kit/sortable | 同一階層の並べ替えと、フォルダ行・パンくずへのドロップの両方を実装できる |
 | QR読み取り | BarcodeDetector → jsQR にフォールバック | BarcodeDetectorは[ChromeOSとmacOSのみ対応](https://chromium.googlesource.com/external/github.com/mdn/browser-compat-data/+/HEAD/api/BarcodeDetector.json)のため、Windows/Linux用にjsQRを同梱 |
 | QR生成 | qrcode-generator | 依存ゼロ、SVG出力でき印刷にも使える |
@@ -595,7 +595,7 @@ totp-tree/
 │   │   └── render.ts           # qrcode-generator で SVG 生成
 │   ├── messaging/types.ts
 │   └── ui/
-│       ├── store.ts            # useSyncExternalStore で購読するストア
+│       ├── store.ts            # Zustand + useSyncExternalStore のストア
 │       ├── screens/            # Setup, Unlock, Browse, Search, Trash, Settings, Backup
 │       ├── dialogs/            # Import, BulkImport, Move, QrExport, EntryEdit
 │       └── components/         # FolderRow, EntryRow, CodeDisplay, CountdownRing, Breadcrumb, Toast

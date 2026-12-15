@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { createEmptyVault, createFolder } from '../../src/core/tree';
 import { ROOT_ID, type Vault } from '../../src/core/types';
+import { logger } from '../../src/logging/logger';
 import type { Msg } from '../../src/messaging/types';
 import type { DecodeOutcome } from '../../src/qr/decode';
 import { QR_CAPTURE_KEY, type QrCaptureState } from '../../src/storage/qrCapture';
@@ -185,15 +186,37 @@ describe('ボタン経路（5.2）', () => {
     expect(send).not.toHaveBeenCalled();
   });
 
-  test('許可の要求が例外でも拒否と同じ案内を出す', async () => {
+  test('許可の要求が例外でもエラーを記録して拒否と同じ案内を出す', async () => {
+    const errorSpy = vi.spyOn(logger, 'error').mockImplementation(() => {});
+    const err = new Error('not in user gesture');
     const { qr, send } = await setup({
       requestPermission: vi.fn(() => {
-        throw new Error('not in user gesture');
+        throw err;
       }),
     });
     await qr.startFromButton();
+    expect(errorSpy).toHaveBeenCalledWith(err);
     expect(qr.ui.getState().notice).toBe(formatPermissionDeniedMessage('⌥⇧Q'));
     expect(send).not.toHaveBeenCalled();
+    errorSpy.mockRestore();
+  });
+
+  test('ボタン開始時にウィンドウ ID を取得できなければエラーを記録して案内を出す', async () => {
+    const errorSpy = vi.spyOn(logger, 'error').mockImplementation(() => {});
+    const err = new Error('window lookup failed');
+    const { qr, send } = await setup({
+      getWindowId: vi.fn(async () => {
+        throw err;
+      }),
+    });
+    await qr.startFromButton();
+    expect(errorSpy).toHaveBeenCalledWith(err);
+    expect(qr.ui.getState()).toMatchObject({
+      waiting: false,
+      notice: QR_CAPTURE_ERROR_MESSAGE,
+    });
+    expect(send).not.toHaveBeenCalled();
+    errorSpy.mockRestore();
   });
 
   test('開始メッセージの送信に失敗したら待ち表示を解除してエラー案内を出す', async () => {

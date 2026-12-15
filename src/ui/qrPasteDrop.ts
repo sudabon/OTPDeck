@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { logger } from '../logging/logger';
 import { decodeQrFromBlob, ImageLoadError, type DecodeOutcome } from '../qr/decode';
 import { QR_LOAD_FAILED_MESSAGE, QR_NOT_IMAGE_MESSAGE } from './importMessages';
 import { interpretQrOutcome } from './qrResult';
@@ -6,6 +7,7 @@ import { MANUAL_IMPORT_OVERLAY_ID } from './screens/ManualInput';
 import { QR_TOAST_DURATION_MS, type PanelStore } from './store';
 
 const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|bmp|avif)$/i;
+const QR_UNEXPECTED_ERROR_MESSAGE = '処理に失敗しました。もう一度お試しください。';
 
 export interface UseQrPasteDropOptions {
   store: PanelStore;
@@ -27,9 +29,10 @@ function isImageFile(file: File): boolean {
 }
 
 function getAcceptableContext(store: PanelStore): 'browse' | 'manual' | null {
-  if (store.getSnapshot().status !== 'unlocked' || store.browse.getState().settingsPage)
+  const browse = store.browse.getState();
+  if (store.getSnapshot().status !== 'unlocked' || browse.settingsPage || browse.trashOpen)
     return null;
-  const stack = store.browse.getState().overlayStack;
+  const stack = browse.overlayStack;
   if (stack.length === 0) return 'browse';
   const top = stack[stack.length - 1];
   if (top?.id === MANUAL_IMPORT_OVERLAY_ID) return 'manual';
@@ -54,13 +57,24 @@ export function useQrPasteDrop({
       }
     };
 
-    const processImageBlob = async (context: 'browse' | 'manual', blob: Blob) => {
+    const processImageBlob = async (blob: Blob) => {
       const ref: { blob: Blob | null } = { blob };
       try {
-        const outcome = await decodeBlob(ref.blob!);
-        ref.blob = null;
+        let outcome: DecodeOutcome;
+        try {
+          outcome = await decodeBlob(ref.blob!);
+        } catch (error) {
+          if (error instanceof ImageLoadError) {
+            const currentContext = getAcceptableContext(store);
+            if (currentContext !== null) reportMessage(currentContext, QR_LOAD_FAILED_MESSAGE);
+            return;
+          }
+          throw error;
+        } finally {
+          ref.blob = null;
+        }
 
-        // デコード完了時点でロックされたり画面が変わっていたら無視する
+        // デコード完了時点でロックされたり受け付け対象外の画面へ移っていたら無視する
         const currentContext = getAcceptableContext(store);
         if (currentContext === null) return;
 
@@ -79,12 +93,10 @@ export function useQrPasteDrop({
           openedAt,
         });
       } catch (error) {
+        logger.error(error);
         const currentContext = getAcceptableContext(store);
-        if (currentContext === null) return;
-        if (error instanceof ImageLoadError) {
-          reportMessage(currentContext, QR_LOAD_FAILED_MESSAGE);
-        } else {
-          reportMessage(currentContext, QR_LOAD_FAILED_MESSAGE);
+        if (currentContext !== null) {
+          reportMessage(currentContext, QR_UNEXPECTED_ERROR_MESSAGE);
         }
       } finally {
         ref.blob = null;
@@ -115,7 +127,7 @@ export function useQrPasteDrop({
       if (!file) return;
 
       event.preventDefault();
-      void processImageBlob(context, file);
+      void processImageBlob(file);
     };
 
     const handleDragOver = (event: DragEvent) => {
@@ -136,7 +148,7 @@ export function useQrPasteDrop({
         return;
       }
 
-      void processImageBlob(context, firstImage);
+      void processImageBlob(firstImage);
     };
 
     document.addEventListener('paste', handlePaste);

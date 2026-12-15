@@ -44,27 +44,42 @@ export function parseOtpauth(uri: string): Result<ParsedOtp, ParseError> {
   const rawLabel = match[2] ?? '';
   const rawQuery = match[3] ?? '';
 
-  let decodedLabel: string;
-  try {
-    decodedLabel = decodeURIComponent(rawLabel);
-  } catch {
-    return { ok: false, error: { code: 'INVALID_LABEL' } };
-  }
+  const params = new URLSearchParams(rawQuery);
+  const rawIssuer = params.get('issuer');
+  const queryIssuer = rawIssuer !== null ? rawIssuer.trim() : '';
 
-  const colonIdx = decodedLabel.indexOf(':');
+  const rawColonIdx = rawLabel.indexOf(':');
   let labelIssuer: string | undefined;
   let account: string | undefined;
-  if (colonIdx >= 0) {
-    const iss = decodedLabel.slice(0, colonIdx).trim();
-    const acc = decodedLabel.slice(colonIdx + 1).trim();
+  if (rawColonIdx >= 0) {
+    let decodedIssuer: string;
+    let decodedAccount: string;
+    try {
+      decodedIssuer = decodeURIComponent(rawLabel.slice(0, rawColonIdx));
+      decodedAccount = decodeURIComponent(rawLabel.slice(rawColonIdx + 1));
+    } catch {
+      return { ok: false, error: { code: 'INVALID_LABEL' } };
+    }
+    const iss = decodedIssuer.trim();
+    const acc = decodedAccount.trim();
     if (iss !== '') labelIssuer = iss;
     if (acc !== '') account = acc;
   } else {
-    const acc = decodedLabel.trim();
-    if (acc !== '') account = acc;
+    let decodedLabel: string;
+    try {
+      decodedLabel = decodeURIComponent(rawLabel);
+    } catch {
+      return { ok: false, error: { code: 'INVALID_LABEL' } };
+    }
+    const trimmedLabel = decodedLabel.trim();
+    if (queryIssuer !== '' && trimmedLabel.startsWith(`${queryIssuer}:`)) {
+      labelIssuer = queryIssuer;
+      const acc = trimmedLabel.slice(queryIssuer.length + 1).trim();
+      if (acc !== '') account = acc;
+    } else if (trimmedLabel !== '') {
+      account = trimmedLabel;
+    }
   }
-
-  const params = new URLSearchParams(rawQuery);
 
   const rawSecret = params.get('secret');
   if (rawSecret === null || rawSecret.replace(/[\s-]+/g, '').replace(/=+$/, '') === '') {
@@ -91,8 +106,6 @@ export function parseOtpauth(uri: string): Result<ParsedOtp, ParseError> {
     return { ok: false, error: { code: 'INVALID_PERIOD' } };
   }
 
-  const rawIssuer = params.get('issuer');
-  const queryIssuer = rawIssuer !== null ? rawIssuer.trim() : '';
   const issuer = queryIssuer !== '' ? queryIssuer : labelIssuer;
 
   const value: ParsedOtp = {

@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
+import { Toast } from '../../../src/ui/components/Toast';
 import { Modal } from '../../../src/ui/dialogs/Modal';
 import { createBrowseStore } from '../../../src/ui/store';
 
@@ -52,4 +53,55 @@ test('Esc による cancel は最上段だけを閉じる', () => {
   expect(event.defaultPrevented).toBe(true);
   expect(top).toHaveBeenCalledOnce();
   expect(lower).not.toHaveBeenCalled();
+});
+
+test('モーダル表示中は Toast が最前面の dialog 内に描画され、閉じると元の位置に戻る', () => {
+  const browse = createBrowseStore();
+  const action = vi.fn();
+  const { rerender, container } = render(
+    <div>
+      <Toast browse={browse} />
+      <Modal browse={browse} label="親モーダル" className="">
+        <button>親ボタン</button>
+      </Modal>
+    </div>,
+  );
+  act(() => {
+    browse.getState().showToast({
+      message: '通知テスト',
+      action: { label: '実行', onAction: action },
+    });
+  });
+
+  const parentDialog = screen.getByRole('dialog', { name: '親モーダル' });
+  expect(parentDialog.contains(screen.getByTestId('toast'))).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: '実行' }));
+  expect(action).toHaveBeenCalledOnce();
+
+  // 子モーダルが重なると、Toast は最前面の子 dialog 内に移る
+  rerender(
+    <div>
+      <Toast browse={browse} />
+      <Modal browse={browse} label="親モーダル" className="">
+        <button>親ボタン</button>
+      </Modal>
+      <Modal browse={browse} label="子モーダル" className="">
+        <button>子ボタン</button>
+      </Modal>
+    </div>,
+  );
+  act(() => {
+    browse.getState().showToast({ message: '子通知' });
+  });
+  const childDialog = screen.getByRole('dialog', { name: '子モーダル' });
+  expect(childDialog.contains(screen.getByTestId('toast'))).toBe(true);
+  expect(parentDialog.contains(screen.getByTestId('toast'))).toBe(false);
+
+  // モーダルがすべて閉じると通常ツリーに戻る
+  rerender(
+    <div>
+      <Toast browse={browse} />
+    </div>,
+  );
+  expect(container.contains(screen.getByTestId('toast'))).toBe(true);
 });

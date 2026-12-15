@@ -21,7 +21,10 @@ export function fakeEvent<T extends Listener = Listener>() {
 /** サービスワーカーの QR 取り込みが使う chrome API のフェイク。 */
 export function fakeQrChrome() {
   return {
-    runtime: { onInstalled: fakeEvent() },
+    runtime: {
+      onInstalled: fakeEvent(),
+      getContexts: vi.fn(async () => [{ contextType: 'SIDE_PANEL' }]),
+    },
     commands: { onCommand: fakeEvent() },
     contextMenus: {
       onClicked: fakeEvent(),

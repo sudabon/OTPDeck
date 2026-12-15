@@ -203,10 +203,38 @@ test('URIをコピーするとクリップボード自動消去を予約し、�
 
   schedule.mockRejectedValueOnce(new Error('offscreen failed'));
   const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+  const err = vi.spyOn(logger, 'error').mockImplementation(() => {});
   await act(async () => {
     click('URIをコピー');
   });
   const warning = 'クリップボードの自動消去を予約できませんでした';
   expect(warn).toHaveBeenCalledWith(warning);
+  expect(err).toHaveBeenCalledWith(expect.any(Error));
   expect(store.browse.getState().toast?.message).toBe('URIをコピーしました\n' + warning);
+  // モーダル表示中のトーストは最前面の dialog 内に描画され、inert な背後に隠れない
+  const dialog = screen.getByRole('dialog', { name: 'QRコードで書き出し' });
+  expect(dialog.contains(screen.getByTestId('toast'))).toBe(true);
+
+  // トーストが先に消えても、予約失敗の警告トーストは別途表示される
+  let rejectSchedule!: (error: Error) => void;
+  schedule.mockImplementationOnce(
+    () =>
+      new Promise((_resolve, reject) => {
+        rejectSchedule = reject;
+      }),
+  );
+  await act(async () => {
+    click('URIをコピー');
+  });
+  act(() => {
+    store.browse.getState().dismissToast();
+  });
+  await act(async () => {
+    rejectSchedule(new Error('late failure'));
+  });
+  expect(store.browse.getState().toast).toMatchObject({
+    message: warning,
+    tone: 'error',
+    durationMs: 4000,
+  });
 });

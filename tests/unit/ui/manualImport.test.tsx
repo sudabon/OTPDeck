@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
+import { logger } from '../../../src/logging/logger';
 import { Panel } from '../../../src/ui/screens/Panel';
 import { createSmallVault } from '../../fixtures/vaults';
 import { makeQrRgba, makeSolidImage } from '../helpers/qrImage';
@@ -289,6 +290,76 @@ describe('追加メニュー・手動入力・画像貼り付け/ドロップ (6
     });
     expect(lockedPaste.defaultPrevented).toBe(false);
     expect(store.browse.getState().pendingImport).toBeNull();
+
+    disconnect();
+  });
+
+  test('ゴミ箱画面では画像貼り付けを受け付けず、QR取り込み到着時はゴミ箱・設定画面を閉じてダイアログを開く', async () => {
+    const { vault } = createSmallVault();
+    const { store, disconnect } = await createUnlockedHarness(vault);
+    Object.assign(chrome, { commands: { getAll: vi.fn(async () => []) } });
+    render(<Panel store={store} />);
+
+    // ゴミ箱画面を開いているときは画像貼り付けを無視する
+    store.browse.getState().openTrash();
+    await waitFor(() => expect(screen.getByTestId('trash-screen')).toBeTruthy());
+    const pasteInTrash = dispatchPaste(document, {
+      imageFile: new File([new Uint8Array([1])], 'qr.png', { type: 'image/png' }),
+    });
+    expect(pasteInTrash.defaultPrevented).toBe(false);
+    expect(store.browse.getState().pendingImport).toBeNull();
+
+    // ゴミ箱画面表示中に外部（ショートカット等）から startImport が届くと、ゴミ箱を閉じて取り込みダイアログを開く
+    store.browse.getState().startImport({
+      otp: { secret: 'JBSWY3DPEHPK3PXP', algorithm: 'SHA1', digits: 6, period: 30 },
+      issuer: 'ACME',
+      account: 'alice',
+      openedAt: 'root',
+    });
+    await waitFor(() => expect(screen.getByRole('dialog', { name: '取り込み' })).toBeTruthy());
+    expect(store.browse.getState().trashOpen).toBe(false);
+    store.browse.getState().clearPendingImport();
+
+    // 設定画面表示中に startImport が届いても、設定画面を閉じて取り込みダイアログを開く
+    store.browse.setState({ settingsPage: 'settings' });
+    await waitFor(() => expect(screen.getByRole('heading', { name: '設定' })).toBeTruthy());
+    store.browse.getState().startImport({
+      otp: { secret: 'JBSWY3DPEHPK3PXP', algorithm: 'SHA1', digits: 6, period: 30 },
+      issuer: 'ACME',
+      account: 'bob',
+      openedAt: 'root',
+    });
+    await waitFor(() => expect(screen.getByRole('dialog', { name: '取り込み' })).toBeTruthy());
+    expect(store.browse.getState().settingsPage).toBeNull();
+
+    disconnect();
+  });
+
+  test('貼り付け処理で画像読み込み以外の予期しない例外が起きたら記録して汎用エラーを表示する', async () => {
+    const { vault } = createSmallVault();
+    const { store, disconnect } = await createUnlockedHarness(vault);
+    const errorSpy = vi.spyOn(logger, 'error').mockImplementation(() => {});
+    render(<Panel store={store} />);
+
+    const totpQr = makeQrRgba('otpauth://totp/ACME:john?secret=JBSWY3DPEHPK3PXP&issuer=ACME', {
+      scale: 4,
+    });
+    stubQrBitmap(totpQr);
+    store.browse.setState({
+      startImport: () => {
+        throw new Error('unexpected state failure');
+      },
+    });
+    dispatchPaste(document, {
+      imageFile: new File([new Uint8Array([1, 2])], 'qr.png', { type: 'image/png' }),
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole('status').textContent).toContain(
+        '処理に失敗しました。もう一度お試しください。',
+      );
+    });
+    expect(errorSpy).toHaveBeenCalledWith(expect.any(Error));
 
     disconnect();
   });

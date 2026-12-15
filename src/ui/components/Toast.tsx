@@ -1,5 +1,7 @@
-import { useEffect } from 'react';
+import { useCallback, useEffect, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
 import { useStore } from 'zustand';
+import { getTopModal, subscribeTopModal } from '../dialogs/Modal';
 import type { BrowseStore, ToastTone } from '../store';
 import styles from './Toast.module.css';
 
@@ -18,6 +20,12 @@ const TONE_CLASS: Record<ToastTone, string> = {
 
 export function Toast({ browse }: ToastProps) {
   const toast = useStore(browse, (s) => s.toast);
+  const subscribe = useCallback(
+    (listener: () => void) => subscribeTopModal(browse, listener),
+    [browse],
+  );
+  const getSnapshot = useCallback(() => getTopModal(browse), [browse]);
+  const topModal = useSyncExternalStore(subscribe, getSnapshot);
 
   useEffect(() => {
     if (!toast) return;
@@ -27,7 +35,7 @@ export function Toast({ browse }: ToastProps) {
     return () => clearTimeout(timer);
   }, [browse, toast]);
 
-  return (
+  const region = (
     <div className={styles.region} role="status" aria-live="polite" aria-atomic="true">
       {toast && (
         <div
@@ -54,4 +62,6 @@ export function Toast({ browse }: ToastProps) {
       )}
     </div>
   );
+
+  return topModal ? createPortal(region, topModal) : region;
 }

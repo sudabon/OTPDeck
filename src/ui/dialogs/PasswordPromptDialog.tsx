@@ -1,5 +1,6 @@
 import { Modal } from './Modal';
 import { useEffect, useRef, useState } from 'react';
+import { logger } from '../../logging/logger';
 import type { BrowseStore } from '../store';
 import styles from './PasswordPromptDialog.module.css';
 
@@ -75,7 +76,8 @@ export function PasswordPromptDialog({
         return;
       }
       await onConfirm();
-    } catch {
+    } catch (error) {
+      logger.error(error);
       setPassword('');
       setError('処理に失敗しました。もう一度お試しください。');
     } finally {

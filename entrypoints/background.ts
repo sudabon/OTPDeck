@@ -1,5 +1,5 @@
 import { defineBackground } from 'wxt/utils/define-background';
-import { installErrorHandlers } from '../src/logging/logger';
+import { installErrorHandlers, logger } from '../src/logging/logger';
 import { createQrCaptureWorker } from '../src/qr/captureWorker';
 import {
   assertNever,
@@ -22,10 +22,15 @@ async function ensureAlarm() {
 }
 
 async function checkAutoLock() {
-  const last = await getLastActivityAt();
-  if (last === null) return false;
-  const settings = await getSettings();
-  return shouldAutoLock(Date.now(), last, settings);
+  try {
+    const last = await getLastActivityAt();
+    if (last === null) return false;
+    const settings = await getSettings();
+    return shouldAutoLock(Date.now(), last, settings);
+  } catch (error) {
+    logger.error(error);
+    return true;
+  }
 }
 
 export default defineBackground(() => {
@@ -60,13 +65,25 @@ export default defineBackground(() => {
 
   chrome.alarms.onAlarm.addListener((alarm) => {
     if (alarm.name === alarmName) {
-      void lockVault(chrome.storage.session, broadcast, withWebLock, checkAutoLock);
+      void lockVault(chrome.storage.session, broadcast, withWebLock, checkAutoLock).catch(
+        logger.error,
+      );
     }
   });
   chrome.idle.onStateChanged.addListener((state) => {
-    void getSettings().then((settings) => {
-      if (shouldLockOnIdle(state, settings)) return lockVault();
-    });
+    if (state !== 'locked') return;
+    void getSettings()
+      .then(
+        (settings) => shouldLockOnIdle(state, settings),
+        (error) => {
+          logger.error(error);
+          return true;
+        },
+      )
+      .then((shouldLock) => {
+        if (shouldLock) return lockVault();
+      })
+      .catch(logger.error);
   });
   void ensureAlarm();
 

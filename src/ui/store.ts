@@ -596,7 +596,12 @@ export function createBrowseStore() {
     },
 
     startImport(request) {
-      set({ pendingImport: request, pendingImportSeq: ++importSeq });
+      set({
+        pendingImport: request,
+        pendingImportSeq: ++importSeq,
+        settingsPage: null,
+        trashOpen: false,
+      });
     },
 
     clearPendingImport() {

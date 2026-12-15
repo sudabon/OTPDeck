@@ -133,9 +133,22 @@ export function createQrCaptureWorker({
   function openPanelAndStart(tab: chrome.tabs.Tab | undefined, route: QrCaptureRoute) {
     if (tab?.windowId === undefined) return;
     // ユーザー操作として扱われるよう、await を挟まずに最初に開く（05-add-qr-region-capture D2）。
-    chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {});
+    chrome.sidePanel.open({ windowId: tab.windowId }).catch(logger.error);
     if (tab.id === undefined) return;
     void startCapture({ tabId: tab.id, windowId: tab.windowId }, route);
+  }
+
+  async function hasSidePanel(windowId: number): Promise<boolean> {
+    try {
+      const contexts = await chrome.runtime.getContexts({
+        windowIds: [windowId],
+        documentUrls: [chrome.runtime.getURL('/sidepanel.html')],
+      });
+      return contexts.length > 0;
+    } catch (error) {
+      logger.error(error);
+      return false;
+    }
   }
 
   /** 待ちを終えて、ページ側のオーバーレイとサイドパネルの表示を片付ける。 */
@@ -201,6 +214,11 @@ export function createQrCaptureWorker({
       };
       // 撮影されるのはウィンドウで表示中のタブなので、送信元のタブが表示中でなければ撮らない。
       if (!tab.active) {
+        await fail(base, 'capture_error');
+        return;
+      }
+      // 受け手となるサイドパネルが開いていなければ撮影せず失敗を保存する。
+      if (!(await hasSidePanel(current.windowId))) {
         await fail(base, 'capture_error');
         return;
       }

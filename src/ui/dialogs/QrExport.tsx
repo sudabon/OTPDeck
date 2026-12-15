@@ -227,11 +227,15 @@ function Viewer({ store, vault, state, close }: Props & { state: QrExportState }
             onClick={() => {
               if (!active()) return;
               void (async () => {
-                const settings = await store.getSettings().catch(() => null);
+                const settings = await store.getSettings().catch((error) => {
+                  logger.error(error);
+                  return null;
+                });
                 if (!active()) return;
                 try {
                   await navigator.clipboard.writeText(uri);
-                } catch {
+                } catch (error) {
+                  logger.error(error);
                   toast('コピーできませんでした');
                   return;
                 }
@@ -241,12 +245,17 @@ function Viewer({ store, vault, state, close }: Props & { state: QrExportState }
                   try {
                     if (!settings) throw new Error('Settings unavailable');
                     await scheduleClipboardClear(settings.clipboardClearSeconds);
-                  } catch {
+                  } catch (error) {
                     const warning = 'クリップボードの自動消去を予約できませんでした';
                     logger.warn(warning);
-                    const browse = store.browse.getState();
-                    if (toastId !== null && browse.toast?.id === toastId) {
-                      browse.showToast({ message: message + '\n' + warning, durationMs: 4000 });
+                    logger.error(error);
+                    if (store.getSnapshot().status === 'unlocked') {
+                      const browse = store.browse.getState();
+                      if (toastId !== null && browse.toast?.id === toastId) {
+                        browse.showToast({ message: message + '\n' + warning, durationMs: 4000 });
+                      } else {
+                        browse.showToast({ message: warning, tone: 'error', durationMs: 4000 });
+                      }
                     }
                   }
                 }

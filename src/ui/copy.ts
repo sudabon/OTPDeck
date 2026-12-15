@@ -63,12 +63,17 @@ export async function copyCode(
     try {
       if (!settings) throw new Error('Settings unavailable');
       await scheduleClipboardClear(settings.clipboardClearSeconds);
-    } catch {
+    } catch (error) {
       const warning = 'クリップボードの自動消去を予約できませんでした';
       logger.warn(warning);
-      const browse = store.browse.getState();
-      if (browse.toast?.id === toastId) {
-        browse.showToast({ message: message + '\n' + warning, tone, durationMs: 4000 });
+      logger.error(error);
+      if (store.getSnapshot().status === 'unlocked') {
+        const browse = store.browse.getState();
+        if (browse.toast?.id === toastId) {
+          browse.showToast({ message: message + '\n' + warning, tone, durationMs: 4000 });
+        } else {
+          browse.showToast({ message: warning, tone: 'error', durationMs: 4000 });
+        }
       }
     }
   }

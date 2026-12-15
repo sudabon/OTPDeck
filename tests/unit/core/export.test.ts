@@ -10,6 +10,7 @@ import {
   pngFilename,
 } from '../../../src/core/exportLabel';
 import { buildOtpauth } from '../../../src/core/otpauth';
+import { parseVault } from '../../../src/core/parseVault';
 import { parseBulkText } from '../../../src/core/bulkImport';
 import { buildUriList } from '../../../src/core/uriList';
 import { mergeBackupAsFolder } from '../../../src/core/restore';
@@ -125,4 +126,27 @@ test('合成後の不変条件', () => {
       assertInvariants(value(mergeBackupAsFolder(a, b, options))),
     ),
   );
+});
+
+test('parseVault は既知フィールドだけで組み立て直し、未知フィールドを混入させない', () => {
+  const raw = structuredClone(sample(1, 1)) as unknown as Record<string, unknown>;
+  raw.extraTop = 'leak';
+  const nodes = raw.nodes as Record<string, Record<string, unknown>>;
+  nodes.Service!.extraFolder = 'leak';
+  nodes['0']!.extraEntry = 'leak';
+  (nodes['0']!.otp as Record<string, unknown>).extraOtp = 'leak';
+
+  const parsed = parseVault(raw);
+  expect(parsed).not.toBeNull();
+  expect('extraTop' in (parsed as unknown as Record<string, unknown>)).toBe(false);
+  expect('extraFolder' in (parsed!.nodes.Service as unknown as Record<string, unknown>)).toBe(
+    false,
+  );
+  expect('extraEntry' in (parsed!.nodes['0'] as unknown as Record<string, unknown>)).toBe(false);
+  const entryNode = parsed!.nodes['0'];
+  expect(entryNode?.kind).toBe('entry');
+  expect('extraOtp' in (entryNode as unknown as { otp: Record<string, unknown> }).otp).toBe(false);
+
+  const merged = value(mergeBackupAsFolder(createEmptyVault(), parsed!, options));
+  expect(JSON.stringify(merged)).not.toContain('extra');
 });

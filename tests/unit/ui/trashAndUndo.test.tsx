@@ -13,6 +13,7 @@ import {
 import { PasswordPromptDialog } from '../../../src/ui/dialogs/PasswordPromptDialog';
 import { Panel } from '../../../src/ui/screens/Panel';
 import { createBrowseStore } from '../../../src/ui/store';
+import { logger } from '../../../src/logging/logger';
 import { createSmallVault, generateBase32Secret } from '../../fixtures/vaults';
 import { createUnlockedHarness } from './helpers';
 
@@ -299,5 +300,40 @@ describe('ゴミ箱・削除・完全削除・元に戻す (8.1–8.5, 9.2)', ()
     expect(store.getSnapshot().rev).toBe(revAfterUndo);
 
     disconnect();
+  });
+
+  test('PasswordPromptDialog で照合例外が起きたらエラーを記録してメッセージを出す', async () => {
+    const browse = createBrowseStore();
+    const errorSpy = vi.spyOn(logger, 'error').mockImplementation(() => {});
+    const err = new Error('corrupted vault blob');
+    const onConfirm = vi.fn();
+
+    render(
+      <PasswordPromptDialog
+        browse={browse}
+        title="完全削除"
+        targetDescription="admin"
+        warningMessage="元に戻せません"
+        confirmLabel="完全削除"
+        verifyPassword={vi.fn(async () => {
+          throw err;
+        })}
+        onConfirm={onConfirm}
+        onCancel={vi.fn()}
+      />,
+    );
+
+    const input = screen.getByLabelText('マスターパスワード') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'password1234' } });
+    fireEvent.click(screen.getByTestId('password-prompt-submit'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('password-prompt-error').textContent).toBe(
+        '処理に失敗しました。もう一度お試しください。',
+      );
+    });
+    expect(errorSpy).toHaveBeenCalledWith(err);
+    expect(onConfirm).not.toHaveBeenCalled();
+    expect(input.value).toBe('');
   });
 });

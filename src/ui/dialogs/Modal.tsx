@@ -2,6 +2,48 @@ import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { focusable } from '../focus';
 import type { BrowseStore } from '../store';
 
+interface ModalStack {
+  dialogs: HTMLDialogElement[];
+  listeners: Set<() => void>;
+}
+
+const modalStacks = new WeakMap<BrowseStore, ModalStack>();
+
+function getModalStack(browse: BrowseStore): ModalStack {
+  let stack = modalStacks.get(browse);
+  if (!stack) {
+    stack = { dialogs: [], listeners: new Set() };
+    modalStacks.set(browse, stack);
+  }
+  return stack;
+}
+
+function registerModal(browse: BrowseStore, dialog: HTMLDialogElement) {
+  const stack = getModalStack(browse);
+  stack.dialogs.push(dialog);
+  for (const listener of stack.listeners) listener();
+  return () => {
+    const idx = stack.dialogs.lastIndexOf(dialog);
+    if (idx >= 0) {
+      stack.dialogs.splice(idx, 1);
+      for (const listener of stack.listeners) listener();
+    }
+  };
+}
+
+export function getTopModal(browse: BrowseStore): HTMLDialogElement | null {
+  const dialogs = modalStacks.get(browse)?.dialogs;
+  return dialogs && dialogs.length > 0 ? dialogs[dialogs.length - 1]! : null;
+}
+
+export function subscribeTopModal(browse: BrowseStore, listener: () => void): () => void {
+  const stack = getModalStack(browse);
+  stack.listeners.add(listener);
+  return () => {
+    stack.listeners.delete(listener);
+  };
+}
+
 interface Props {
   browse: BrowseStore;
   label: string;
@@ -20,9 +62,11 @@ export function Modal({ browse, label, className, role = 'dialog', fallback, chi
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const alternative = initialFallback.current;
     dialog.showModal();
+    const unregisterModal = registerModal(browse, dialog);
     const items = focusable(dialog);
     (items.find((el) => el.matches('[autofocus], [data-autofocus]')) ?? items[0])?.focus();
     return () => {
+      unregisterModal();
       dialog.close();
       if (opener?.isConnected && opener !== document.body) opener.focus();
       // 複数のモーダルが同時に閉じる場合、背後の inert 解除と行の ref の更新を待つ。
@@ -32,7 +76,7 @@ export function Modal({ browse, label, className, role = 'dialog', fallback, chi
         target?.focus();
       });
     };
-  }, []);
+  }, [browse]);
 
   return (
     <dialog

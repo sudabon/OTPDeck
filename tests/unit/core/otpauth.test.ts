@@ -157,24 +157,61 @@ describe('buildOtpauth', () => {
     expect(uri).not.toContain('MZXW6=');
   });
 
+  test('issuer や account に : を含んでも往復で壊れない', () => {
+    const otp: OtpParams = {
+      secret: 'JBSWY3DPEHPK3PXP',
+      algorithm: 'SHA1',
+      digits: 6,
+      period: 30,
+    };
+
+    const withIssuerColon = buildOtpauth(otp, { issuer: 'AWS: prod', account: 'ops' });
+    expect(parseOtpauth(withIssuerColon)).toEqual({
+      ok: true,
+      value: { issuer: 'AWS: prod', account: 'ops', otp },
+    });
+
+    const withAccountColonOnly = buildOtpauth(otp, { account: 'user:admin' });
+    expect(parseOtpauth(withAccountColonOnly)).toEqual({
+      ok: true,
+      value: { account: 'user:admin', otp },
+    });
+
+    // 外部サービスが区切りを %3A でエンコードした場合、クエリの issuer と一致する接頭辞に限って区切る
+    expect(parseOtpauth('otpauth://totp/ACME%3Ajohn?secret=JBSWY3DPEHPK3PXP&issuer=ACME')).toEqual({
+      ok: true,
+      value: { issuer: 'ACME', account: 'john', otp },
+    });
+    expect(
+      parseOtpauth(
+        'otpauth://totp/AWS%3A%20prod%3Aops?secret=JBSWY3DPEHPK3PXP&issuer=AWS%3A%20prod',
+      ),
+    ).toEqual({
+      ok: true,
+      value: { issuer: 'AWS: prod', account: 'ops', otp },
+    });
+    // クエリの issuer が無い場合は %3A を account の一部として保つ
+    expect(parseOtpauth('otpauth://totp/user%3Aadmin?secret=JBSWY3DPEHPK3PXP')).toEqual({
+      ok: true,
+      value: { account: 'user:admin', otp },
+    });
+  });
+
   test('往復一致: spec の条件を満たす任意の入力で生成 → 解析が元に戻る', () => {
-    const trimmedNonEmptyNoColon = fc
-      .string({ minLength: 1, maxLength: 32 })
-      .filter((s) => s.trim() === s && s.length > 0 && !s.includes(':'));
     const trimmedNonEmptyAny = fc
       .string({ minLength: 1, maxLength: 32 })
       .filter((s) => s.trim() === s && s.length > 0);
 
     const labelArb = fc.oneof(
-      // issuer present: account can contain ':' or be absent
+      // issuer present: issuer and account can contain ':'
       fc.record({
-        issuer: trimmedNonEmptyNoColon,
+        issuer: trimmedNonEmptyAny,
         account: fc.option(trimmedNonEmptyAny, { nil: undefined }),
       }),
-      // issuer absent: account must not contain ':' (or be absent)
+      // issuer absent: account can contain ':' (or be absent)
       fc.record({
         issuer: fc.constant(undefined),
-        account: fc.option(trimmedNonEmptyNoColon, { nil: undefined }),
+        account: fc.option(trimmedNonEmptyAny, { nil: undefined }),
       }),
     );
 

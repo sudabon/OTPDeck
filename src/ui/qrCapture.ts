@@ -118,7 +118,8 @@ export function createQrCaptureController(store: PanelStore, deps: QrCaptureDeps
           if (id !== undefined) cachedWindowId = id;
           return id;
         },
-        () => {
+        (error) => {
+          logger.error(error);
           if (inflightWindowId === pending) inflightWindowId = null;
           return undefined;
         },
@@ -144,7 +145,10 @@ export function createQrCaptureController(store: PanelStore, deps: QrCaptureDeps
   }
 
   async function permissionDeniedMessage() {
-    const shortcut = await getShortcut().catch(() => '');
+    const shortcut = await getShortcut().catch((error) => {
+      logger.error(error);
+      return '';
+    });
     return formatPermissionDeniedMessage(shortcut);
   }
 
@@ -253,18 +257,25 @@ export function createQrCaptureController(store: PanelStore, deps: QrCaptureDeps
     let request: Promise<boolean>;
     try {
       request = requestPermission();
-    } catch {
+    } catch (error) {
+      logger.error(error);
       request = Promise.resolve(false);
     }
     return request
-      .catch(() => false)
+      .catch((error) => {
+        logger.error(error);
+        return false;
+      })
       .then(async (granted) => {
         if (!granted) {
           ui.setState({ notice: await permissionDeniedMessage() });
           return;
         }
         const own = await windowId();
-        if (own === undefined) return;
+        if (own === undefined) {
+          endWaiting(QR_CAPTURE_ERROR_MESSAGE);
+          return;
+        }
         beginWaiting();
         try {
           await send({ type: 'START_QR_CAPTURE', windowId: own });
@@ -316,7 +327,9 @@ export function createQrCaptureController(store: PanelStore, deps: QrCaptureDeps
       }
     });
     // パネルの起動前に始まった待ちや、起動前に確定した失敗も表示する。
-    void getQrCapture(session).then((value) => applyStoredState(value, true));
+    void getQrCapture(session)
+      .then((value) => applyStoredState(value, true))
+      .catch(logger.error);
     return () => {
       chrome.runtime.onMessage.removeListener(onMessage);
       session.onChanged.removeListener(onSession);

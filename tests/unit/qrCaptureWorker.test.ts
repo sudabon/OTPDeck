@@ -1,4 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
+import { logger } from '../../src/logging/logger';
 import type { Msg } from '../../src/messaging/types';
 import { createQrCaptureWorker } from '../../src/qr/captureWorker';
 import { QR_CAPTURE_KEY, type QrCaptureState } from '../../src/storage/qrCapture';
@@ -306,4 +307,32 @@ test('対象タブが閉じられたら待ちを終える', async () => {
   qr.tabs.onRemoved.fire(3, {});
   await vi.waitFor(() => expect(sent).toEqual([{ type: 'QR_CAPTURE_CANCELLED', windowId: 7 }]));
   expect(session.values).toEqual({});
+});
+
+test('サイドパネルが開いていなければ撮影せず capture_error を保存する', async () => {
+  const { qr, session, worker, sent } = setup();
+  qr.runtime.getContexts.mockResolvedValueOnce([]);
+  await session.set({ [QR_CAPTURE_KEY]: waiting(3) });
+  await worker.handleMessage(region, pageSender(3));
+  expect(qr.runtime.getContexts).toHaveBeenCalledWith({
+    windowIds: [7],
+    documentUrls: ['chrome-extension://self/sidepanel.html'],
+  });
+  expect(qr.tabs.captureVisibleTab).not.toHaveBeenCalled();
+  expect(session.values[QR_CAPTURE_KEY]).toMatchObject({
+    state: 'failed',
+    reason: 'capture_error',
+    windowId: 7,
+  });
+  expect(sent).toEqual([{ type: 'QR_CAPTURE_FAILED', reason: 'capture_error', windowId: 7 }]);
+});
+
+test('ショートカット起動で sidePanel.open が失敗してもエラーを記録する', async () => {
+  const { qr } = setup();
+  const errorSpy = vi.spyOn(logger, 'error').mockImplementation(() => {});
+  const err = new Error('cannot open side panel');
+  qr.sidePanel.open.mockRejectedValueOnce(err);
+  qr.commands.onCommand.fire('start-qr-capture', { id: 3, windowId: 7 });
+  await vi.waitFor(() => expect(errorSpy).toHaveBeenCalledWith(err));
+  errorSpy.mockRestore();
 });

@@ -15,6 +15,15 @@ describe('redact', () => {
     expect(redact('xJBSWY3DPEHPK3PXP====y JBSWY3DPEHPK3PX')).toBe(`x${mask}y JBSWY3DPEHPK3PX`);
   });
 
+  test('小文字や空白・ハイフン区切りの Base32 と画像データ URL を伏せ、通常の識別子は保つ', () => {
+    expect(redact('secret jbswy3dpehpk3pxp====')).toBe(`secret ${mask}`);
+    expect(redact('JBSW Y3DP EHPK 3PXP and jbsw-y3dp-ehpk-3pxp')).toBe(`${mask} and ${mask}`);
+    expect(redact('img data:image/png;base64,AAAA end')).toBe(`img ${mask} end`);
+    expect(redact('UnsupportedFormatError at createQrCaptureController')).toBe(
+      'UnsupportedFormatError at createQrCaptureController',
+    );
+  });
+
   test('数字が 6〜8 桁連続する場合に限ってコードとして伏せる', () => {
     expect(redact('123456 a1234567b 12345678')).toBe(`${mask} a${mask}b ${mask}`);
     expect(redact('12345 123456789 01234567890123456789')).toBe(
@@ -39,6 +48,8 @@ describe('構造化されたログ', () => {
     'passPhraseHint',
     'otpAuthText',
     'URIString',
+    'imageDataUrl',
+    'qrImage',
     'wrappedDEK',
     'kekId',
     'oneTimeCode',
