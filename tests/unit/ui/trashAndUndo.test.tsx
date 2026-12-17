@@ -195,6 +195,43 @@ describe('ゴミ箱・削除・完全削除・元に戻す (8.1–8.5, 9.2)', ()
     disconnect();
   });
 
+  test('ゴミ箱を空にする確認中に別ウィンドウでゴミ箱へ移された項目は削除せず、確認時に見えていた項目だけ完全削除する', async () => {
+    const { vault, ids } = createSmallVault();
+    let v = unwrap(trash(vault, [ids.prodAdmin]));
+    v = unwrap(trash(v, [ids.stgAdmin]));
+
+    const { store, setupUser, disconnect } = await createUnlockedHarness(v);
+    const user = setupUser();
+    render(<Panel store={store} />);
+
+    // ゴミ箱を開くと確認時点では prodAdmin と stgAdmin の 2 項目が見える
+    await user.click(screen.getByRole('button', { name: 'メニュー' }));
+    await user.click(screen.getByRole('menuitem', { name: 'ゴミ箱' }));
+    await user.click(screen.getByRole('button', { name: 'ゴミ箱を空にする' }));
+
+    const prompt = screen.getByTestId('password-prompt-dialog');
+    expect(prompt.textContent).toContain('ゴミ箱の 2 項目をすべて完全に削除します');
+
+    // パスワード入力中に別ウィンドウで personal がゴミ箱へ移動される
+    await act(async () => {
+      await store.repo.mutate((cur) => trash(cur, [ids.personal]));
+    });
+
+    await user.type(within(prompt).getByLabelText('マスターパスワード'), 'password1234');
+    await user.click(within(prompt).getByTestId('password-prompt-submit'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('password-prompt-dialog')).toBeNull();
+    });
+
+    // 確認時に見えていた 2 項目だけ完全削除され、後からゴミ箱へ入った personal は残る
+    const after = store.getSnapshot().vault!;
+    expect(after.nodes[ids.prodAdmin]).toBeUndefined();
+    expect(after.nodes[ids.stgAdmin]).toBeUndefined();
+    expect(after.nodes[ids.personal]?.deletedAt).toBeDefined();
+
+    disconnect();
+  });
+
   test('8.4 PasswordPromptDialog のスピナー・二重確定防止・入力クリアと verifyVaultPassword の実照合', async () => {
     // 1. 実照合（低反復回数）
     const vault = createEmptyVault({ now: 1000 });

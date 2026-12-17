@@ -327,7 +327,7 @@ export function createQrCaptureWorker({
         chrome.contextMenus.create({
           id: QR_MENU_ID,
           title: QR_MENU_TITLE,
-          contexts: ['page', 'image'],
+          contexts: ['all'],
         });
       });
     });

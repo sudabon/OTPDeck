@@ -52,11 +52,17 @@ export async function getSettings(local: StorageArea = chrome.storage.local): Pr
   return sanitizeSettings((await local.get('settings')).settings);
 }
 
+function rawClipboardClearSeconds(raw: unknown): unknown {
+  return raw && typeof raw === 'object' && !Array.isArray(raw)
+    ? (raw as Record<string, unknown>).clipboardClearSeconds
+    : undefined;
+}
+
 export async function getCopySettings(local: StorageArea): Promise<Settings> {
   const { settings } = await local.get('settings');
   const result = sanitizeSettings(settings);
   // 旧版の範囲外の値を、利用者が明示的に消去を無効にした設定と区別する。
-  const delay = (settings as Partial<Settings> | null)?.clipboardClearSeconds;
+  const delay = rawClipboardClearSeconds(settings);
   if (delay !== undefined && delay !== result.clipboardClearSeconds)
     throw new RangeError('Invalid clipboard delay');
   return result;
@@ -66,6 +72,16 @@ export async function updateSettings(
   partial: Partial<Settings>,
   local: StorageArea = chrome.storage.local,
 ): Promise<void> {
-  const settings = sanitizeSettings({ ...(await getSettings(local)), ...partial });
-  await local.set({ settings });
+  const { settings: raw } = await local.get('settings');
+  const current = sanitizeSettings(raw);
+  const sanitized = sanitizeSettings({ ...current, ...partial });
+  // 他の設定を保存したときに、範囲外の消去秒数を黙って無効 (0) へ上書きしない。
+  const delay = rawClipboardClearSeconds(raw);
+  const preserveInvalidDelay =
+    partial.clipboardClearSeconds === undefined &&
+    delay !== undefined &&
+    delay !== current.clipboardClearSeconds;
+  await local.set({
+    settings: preserveInvalidDelay ? { ...sanitized, clipboardClearSeconds: delay } : sanitized,
+  });
 }

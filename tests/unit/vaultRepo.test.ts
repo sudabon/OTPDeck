@@ -1,8 +1,18 @@
 import fc from 'fast-check';
-import { addEntry, assertInvariants, createFolder, move, rename, trash } from '../../src/core/tree';
+import {
+  addEntry,
+  assertInvariants,
+  createEmptyVault,
+  createFolder,
+  move,
+  rename,
+  trash,
+} from '../../src/core/tree';
 import { ROOT_ID, type Vault } from '../../src/core/types';
 import { expect, test, vi } from 'vitest';
 import {
+  CorruptedVaultError,
+  createVaultBlob,
   unlockVaultBlob,
   UnsupportedFormatError,
   WrongPasswordError,
@@ -107,6 +117,19 @@ test('他のパネルの更新に追従し、自分の変更や購読解除後�
   unsubscribe();
   await b.mutate(folder('three'));
   expect(a.state.rev).toBe(3);
+});
+
+test('別ウィンドウがこのパネルで復号できないボールトを書いた場合、購読の onError に CorruptedVaultError が渡る', async () => {
+  const { a, local } = await pair();
+  const onError = vi.fn();
+  const unsubscribe = a.subscribe(a.update, onError);
+  // 別の DEK で暗号化された新しい rev のボールトで上書きする
+  const foreign = await createVaultBlob('other password', createEmptyVault(), 1000);
+  await local.set({ vault: { ...foreign, rev: (a.state.rev ?? 1) + 1 } });
+  await vi.waitFor(() => expect(onError).toHaveBeenCalledTimes(1));
+  expect(onError.mock.calls[0]?.[0]).toBeInstanceOf(CorruptedVaultError);
+  expect(a.update).not.toHaveBeenCalled();
+  unsubscribe();
 });
 
 test('既定の Web Locks 経由で同時保存を直列化し、両方の変更が残る', async () => {

@@ -6,6 +6,7 @@ import {
   createVaultBlob,
   WrongPasswordError,
 } from '../../src/crypto/vaultCrypto';
+import { logger } from '../../src/logging/logger';
 import { createPanelStore } from '../../src/ui/store';
 import { fakeLock, fakeStorage } from './fakeStorage';
 
@@ -295,4 +296,62 @@ test('パスワード解除の途中でロックされた場合、DEK を sessio
   expect(session.set).not.toHaveBeenCalled();
   expect(session.values.dek).toBeUndefined();
   expect(b.getSnapshot().status).toBe('locked');
+});
+
+test('別ウィンドウが復号できないボールトを書いたとき、セッションから DEK を削除して全ウィンドウをロックする', async () => {
+  const { panel, local, session, notify } = fixture();
+  const log = vi.spyOn(logger, 'error').mockImplementation(() => {});
+  try {
+    const a = panel();
+    const b = panel();
+    const disconnectA = a.connect();
+    const disconnectB = b.connect();
+    await a.setup(password);
+    await vi.waitFor(() => expect(b.getSnapshot().status).toBe('unlocked'));
+    expect(session.values.dek).toBeDefined();
+
+    // 別の DEK で暗号化されたボールトが書き込まれた状況を再現する
+    const foreign = await createVaultBlob('other password', createEmptyVault(), 1000);
+    await local.set({ vault: { ...foreign, rev: (a.getSnapshot().rev ?? 1) + 1 } });
+
+    await vi.waitFor(() => {
+      expect(a.getSnapshot().status).toBe('locked');
+      expect(b.getSnapshot().status).toBe('locked');
+      expect(session.values.dek).toBeUndefined();
+      expect(session.values.lastActivityAt).toBeUndefined();
+    });
+    expect(a.getSnapshot().vault).toBeNull();
+    expect(a.getSnapshot().dek).toBeNull();
+    expect(a.getSnapshot().notice).toContain('復号できませんでした');
+    expect(notify).toHaveBeenCalledWith({ type: 'VAULT_LOCKED' });
+    expect(log).toHaveBeenCalled();
+
+    disconnectA();
+    disconnectB();
+  } finally {
+    log.mockRestore();
+  }
+});
+
+test('初期化時にセッションの DEK でボールトを復号できない場合も、DEK を削除してロック状態にする', async () => {
+  const { panel, local, session, notify } = fixture();
+  const log = vi.spyOn(logger, 'error').mockImplementation(() => {});
+  try {
+    const a = panel();
+    await a.setup(password);
+    expect(session.values.dek).toBeDefined();
+
+    // セッションに古い DEK が残ったまま、ボールトが別の鍵で上書きされた状況
+    local.values.vault = await createVaultBlob('other password', createEmptyVault(), 1000);
+    const b = panel();
+    await b.initialize();
+
+    expect(b.getSnapshot().status).toBe('locked');
+    expect(b.getSnapshot().notice).toContain('復号できませんでした');
+    expect(session.values.dek).toBeUndefined();
+    expect(session.values.lastActivityAt).toBeUndefined();
+    expect(notify).toHaveBeenCalledWith({ type: 'VAULT_LOCKED' });
+  } finally {
+    log.mockRestore();
+  }
 });

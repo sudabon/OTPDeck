@@ -1,7 +1,8 @@
 import { IconButton } from '../components/IconButton';
 import { useMemo, useState, useSyncExternalStore } from 'react';
 import { formatActiveFolderPath, getTrashItems, type TrashItem } from '../../core/trashView';
-import { emptyTrash, purge, restore } from '../../core/tree';
+import { purge, restore } from '../../core/tree';
+import type { NodeId } from '../../core/types';
 import { Toast } from '../components/Toast';
 import { useInitialFocus } from '../focus';
 import { PasswordPromptDialog } from '../dialogs/PasswordPromptDialog';
@@ -20,7 +21,7 @@ export interface TrashProps {
   onBack: () => void;
 }
 
-type PendingPermanentAction = { kind: 'purge'; item: TrashItem } | { kind: 'empty'; count: number };
+type PendingPermanentAction = { kind: 'purge'; item: TrashItem } | { kind: 'empty'; ids: NodeId[] };
 
 function formatDeletedAt(timestamp: number | undefined): string {
   if (timestamp === undefined) return '';
@@ -66,9 +67,18 @@ export function Trash({ store, onBack }: TrashProps) {
         undoable: false,
       });
     } else {
-      await runEdit(store, 'emptyTrash', (v) => emptyTrash(v), {
-        undoable: false,
-      });
+      await runEdit(
+        store,
+        'emptyTrash',
+        (v) => {
+          const remaining = action.ids.filter((id) => v.nodes[id]?.deletedAt !== undefined);
+          if (remaining.length === 0) return { ok: false, error: { code: 'NOT_FOUND' } };
+          return purge(v, remaining);
+        },
+        {
+          undoable: false,
+        },
+      );
     }
   };
 
@@ -83,7 +93,9 @@ export function Trash({ store, onBack }: TrashProps) {
           type="button"
           className={styles.emptyButton}
           disabled={items.length === 0}
-          onClick={() => setPendingAction({ kind: 'empty', count: items.length })}
+          onClick={() =>
+            setPendingAction({ kind: 'empty', ids: items.map((item) => item.node.id) })
+          }
         >
           ゴミ箱を空にする
         </button>
@@ -156,7 +168,7 @@ export function Trash({ store, onBack }: TrashProps) {
           targetDescription={
             pendingAction.kind === 'purge'
               ? formatPurgeTargetDescription(pendingAction.item.node.name)
-              : formatEmptyTrashTargetDescription(pendingAction.count)
+              : formatEmptyTrashTargetDescription(pendingAction.ids.length)
           }
           warningMessage={PERMANENT_DELETE_WARNING}
           confirmLabel={pendingAction.kind === 'purge' ? '完全削除' : 'ゴミ箱を空にする'}

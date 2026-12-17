@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import {
   DEFAULT_SETTINGS,
+  getCopySettings,
   getSettings,
   sanitizeSettings,
   updateSettings,
@@ -68,4 +69,23 @@ test('読み直して部分更新し、設定以外の値を保存しない', as
   const expected = { ...valid, autoLockMinutes: 10 };
   expect(await getSettings(local)).toEqual(expected);
   expect(local.values).toEqual({ settings: expected });
+});
+
+test('無関係な設定の保存で範囲外のクリップボード消去秒数を黙って 0 に上書きしない', async () => {
+  const local = fakeStorage();
+  await local.set({ settings: { ...valid, clipboardClearSeconds: 601 } });
+
+  await updateSettings({ autoLockMinutes: 10 }, local);
+  expect(local.values.settings).toMatchObject({
+    autoLockMinutes: 10,
+    clipboardClearSeconds: 601,
+  });
+  await expect(getCopySettings(local)).rejects.toThrow(RangeError);
+
+  // 明示的にクリップボード消去秒数を更新すれば上書きされる
+  await updateSettings({ clipboardClearSeconds: 30 }, local);
+  expect(await getCopySettings(local)).toMatchObject({
+    autoLockMinutes: 10,
+    clipboardClearSeconds: 30,
+  });
 });

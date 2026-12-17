@@ -30,6 +30,7 @@ import type {
   TreeErrorCode,
   Vault,
 } from '../../../src/core/types';
+import { generateBase32Secret } from '../../fixtures/vaults';
 
 const SAMPLE_OTP: OtpParams = {
   secret: 'JBSWY3DPEHPK3PXP',
@@ -238,7 +239,11 @@ function applyOp(v: Vault, op: TreeOp, ctx: TreeContext): Result<Vault, TreeErro
       return addEntry(
         v,
         pickId(v, op.parent),
-        { name: op.name, otp: SAMPLE_OTP, issuer: 'ACME' },
+        {
+          name: op.name,
+          otp: { ...SAMPLE_OTP, secret: generateBase32Secret(ctx.now ?? 0) },
+          issuer: 'ACME',
+        },
         op.index,
         ctx,
       );
@@ -307,6 +312,49 @@ function hasDepth3Folder(v: Vault): boolean {
   );
 }
 
+function entrySecrets(v: Vault): Map<NodeId, string> {
+  const entries = new Map<NodeId, string>();
+  for (const node of Object.values(v.nodes)) {
+    if (node.kind === 'entry') {
+      entries.set(node.id, node.otp.secret);
+    }
+  }
+  return entries;
+}
+
+function assertEntryPreservation(before: Vault, after: Vault, op: TreeOp): void {
+  const beforeEntries = entrySecrets(before);
+  const afterEntries = entrySecrets(after);
+
+  if (op.op === 'addEntry') {
+    expect(afterEntries.size).toBe(beforeEntries.size + 1);
+    for (const [id, secret] of beforeEntries) {
+      expect(afterEntries.get(id)).toBe(secret);
+    }
+    return;
+  }
+
+  if (op.op === 'purge') {
+    for (const [id, secret] of beforeEntries) {
+      if (isOnTree(before, id)) {
+        expect(afterEntries.get(id)).toBe(secret);
+      }
+    }
+    for (const [id, secret] of afterEntries) {
+      expect(beforeEntries.get(id)).toBe(secret);
+    }
+    return;
+  }
+
+  if (op.op === 'emptyTrash') {
+    const activeBefore = new Map([...beforeEntries].filter(([id]) => isOnTree(before, id)));
+    expect(afterEntries).toEqual(activeBefore);
+    return;
+  }
+
+  expect(afterEntries).toEqual(beforeEntries);
+}
+
 describe('tree property tests', () => {
   test('ランダムな操作列（500 回以上）で常に不変条件が保たれ、失敗時はボールトが不変である', () => {
     let okCount = 0;
@@ -340,6 +388,7 @@ describe('tree property tests', () => {
           if (res.ok) {
             okCount += 1;
             expect(vault).toEqual(snapshot);
+            assertEntryPreservation(snapshot, res.value, op);
             vault = deepFreeze(res.value);
             expect(checkInvariants(vault)).toEqual([]);
           } else {

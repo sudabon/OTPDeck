@@ -172,7 +172,7 @@ export interface Vault {
 }
 ```
 
-AES-GCMの `additionalData` には用途別の固定文字列(`totp-tree:v1:key` と `totp-tree:v1:data`)を渡し、暗号文の取り違えを防ぐ。IVは暗号化のたびに `crypto.getRandomValues` で新規生成する。
+AES-GCMの `additionalData` には用途別の固定文字列(`totp-tree:v1:key`、`totp-tree:v1:data`、バックアップ用の `totp-tree:v1:backup`)を渡し、暗号文の取り違えを防ぐ。IVは暗号化のたびに `crypto.getRandomValues` で新規生成する。
 
 ## セキュリティ設計
 
@@ -183,7 +183,7 @@ AES-GCMの `additionalData` には用途別の固定文字列(`totp-tree:v1:key`
 1. 初回セットアップ: マスターパスワードを2回入力させる。8文字未満は不可、12文字以上を推奨表示
 2. KEK = PBKDF2-HMAC-SHA256(パスワード, 16バイトのソルト, 600,000回)→ AES-GCM 256bit、`extractable: false`。回数は[OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)の推奨値
 3. DEK = ランダムなAES-GCM 256bit鍵。KEKで暗号化して `wrappedKey` に保存
-4. ロック解除: KEKを導出 → `wrappedKey` を復号(GCMの認証失敗 = パスワード誤り)→ DEKの生バイトを `chrome.storage.session` に保存 → Vaultを復号してサイドパネルのストアへ
+4. ロック解除: KEKを導出 → `wrappedKey` を復号(GCMの認証失敗 = パスワード誤り)→ Vaultを復号・検証 → DEKの生バイトを `chrome.storage.session` に保存 → サイドパネルのストアへ
 5. パスワード変更: 新しいKEKでDEKを包み直すだけにする。Vault本体の再暗号化は不要
 6. 反復回数は `vault.kdf` に保存する。ロック解除時に現在の既定値より低ければ、その場で包み直して引き上げる。新規の鍵のラップとバックアップの読み書きは1,000万回を上限とする。既存ボールトの読み込みは互換性のため従来の上限（`0xffffffff`）を維持する
 
@@ -748,7 +748,7 @@ export default defineBackground(() => {
 ### Phase 7: QRエクスポートとバックアップ
 
 - [ ] `render.ts`、1件表示ダイアログ(PNG保存を含む)、連続表示、印刷用シート
-- [ ] 暗号化バックアップ: `totp-tree-backup-YYYYMMDD.json` に、書き出し時に入力するパスワードから導出した鍵でVaultを暗号化して保存(形式は `vault` と同じ構造で `wrappedKey` なし)
+- [ ] 暗号化バックアップ: `totp-tree-backup-YYYYMMDD.json` に、書き出し時に入力するパスワードから導出した鍵と `additionalData: "totp-tree:v1:backup"` でVaultを暗号化して保存(JSON形式: `format: "totp-tree-backup"`, `version: 1`, `exportedAt`, `kdf`, `data` — `wrappedKey`/`rev`/`updatedAt` なし)
 - [ ] 復元: 「置き換え」(確認あり)か「追加」(ルートに「復元 YYYY-MM-DD」フォルダを作り配下に入れる)。追加対象に3段目のフォルダがある場合は、確認後に復元フォルダを作らずルート直下の末尾へ追加する。既存の同名項目も上書きしない
 - [ ] otpauth URI 一覧テキストの書き出し(平文になる旨の警告とパスワード再入力あり)
 

@@ -1013,14 +1013,18 @@ export function createPanelStore({
     lockLocal();
   }
 
-  function failed(error: unknown) {
+  async function failed(error: unknown) {
     if (state.status === 'unlocked') lockLocal();
     if (error instanceof UnsupportedFormatError) {
       publish({ ...state, status: 'unsupported', ...cleared, notice: null });
     } else {
       logUnexpectedError(error);
-      const status = error instanceof CorruptedVaultError ? 'locked' : 'error';
+      const isCorrupted = error instanceof CorruptedVaultError;
+      const status = isCorrupted ? 'locked' : 'error';
       publish({ ...state, status, ...cleared, notice: errorMessage(error) });
+      if (isCorrupted) {
+        await lockVault(session, notify, withLock).catch(logUnexpectedError);
+      }
     }
   }
 
@@ -1078,7 +1082,7 @@ export function createPanelStore({
       }
     })
       .catch((error) => {
-        if (start === generation) failed(error);
+        if (start === generation) return failed(error);
       })
       .then(async () => {
         if (start !== generation) return;

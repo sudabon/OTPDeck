@@ -156,7 +156,7 @@ test('右クリックメニューを登録し、選ばれたらサイドパネ�
   expect(qr.contextMenus.create).toHaveBeenCalledExactlyOnceWith({
     id: 'qr-capture',
     title: 'この画面のQRコードを読み取る',
-    contexts: ['page', 'image'],
+    contexts: ['all'],
   });
   qr.contextMenus.onClicked.fire({ menuItemId: 'other' }, tab);
   expect(qr.sidePanel.open).not.toHaveBeenCalled();
