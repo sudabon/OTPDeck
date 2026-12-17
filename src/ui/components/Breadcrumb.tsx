@@ -114,6 +114,7 @@ export const Breadcrumb = memo(function Breadcrumb({
   const measureRef = useRef<HTMLDivElement | null>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
 
   const closeMenu = useCallback(() => {
     setMenuOpen(false);
@@ -124,7 +125,10 @@ export const Breadcrumb = memo(function Breadcrumb({
     setMenuOpen(true);
     browse.getState().pushOverlay({
       id: OVERLAY_ID,
-      onClose: () => setMenuOpen(false),
+      onClose: () => {
+        setMenuOpen(false);
+        trigger.current?.focus();
+      },
     });
   }, [browse]);
 
@@ -229,6 +233,7 @@ export const Breadcrumb = memo(function Breadcrumb({
                 /
               </span>
               <IconButton
+                ref={trigger}
                 type="button"
                 className={styles.crumbButton}
                 label="省略された階層を表示"

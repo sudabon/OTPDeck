@@ -32,6 +32,34 @@ const captureCount = (panel: Page) =>
 
 const waitingBanner = (panel: Page) => panel.getByRole('status').filter({ hasText: WAITING });
 
+test('ロック解除中もコンテンツスクリプトからセッションの DEK を読めない', async ({
+  context,
+  panel,
+  sw,
+}) => {
+  expect(
+    await panel.evaluate(async () => (await chrome.storage.session.getBytesInUse('dek')) > 0),
+  ).toBe(true);
+  const page = await openFixture(context, 'white-200');
+  const tabId = await tabIdOf(sw, page.url());
+  const readable = await sw.evaluate(async (tabId) => {
+    const [injection] = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: async () => {
+        if (!chrome.runtime.id || !chrome.storage.local)
+          throw new Error('Missing extension context');
+        try {
+          return !!chrome.storage.session && 'dek' in (await chrome.storage.session.get('dek'));
+        } catch {
+          return false;
+        }
+      },
+    });
+    return injection?.result;
+  }, tabId);
+  expect(readable).toBe(false);
+});
+
 test('ドラッグ中に矩形の横へ「180 × 160」を出し、操作案内を表示する', async ({
   context,
   panel,

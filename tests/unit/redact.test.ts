@@ -5,6 +5,9 @@ const mask = '[REDACTED]';
 const uri = 'otpauth://totp/Issuer:alice@example.org?secret=JBSWY3DPEHPK3PXP&issuer=Issuer';
 
 describe('redact', () => {
+  test('長大な文字列を部分的に残さず伏せる', () => {
+    expect(redact('word '.repeat(24_000) + 'private')).toBe(mask);
+  });
   test('発行者、アカウント名、クエリを含む URI 全体を伏せる', () => {
     expect(redact(`input "${uri}" and ${uri.toUpperCase()} end`)).toBe(
       `input "${mask}" and ${mask} end`,

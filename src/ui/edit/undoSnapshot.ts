@@ -8,7 +8,7 @@ function sameArray(a: readonly string[], b: readonly string[]): boolean {
   return true;
 }
 
-function sameNodeIgnoringUsage(a: TreeNode, b: TreeNode): boolean {
+export function sameNodeIgnoringUsage(a: TreeNode, b: TreeNode): boolean {
   if (
     a.id !== b.id ||
     a.kind !== b.kind ||

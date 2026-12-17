@@ -1,9 +1,29 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { logger, reactErrorHandlers } from '../../src/logging/logger';
+import { installErrorHandlers, logger, reactErrorHandlers } from '../../src/logging/logger';
 
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
+
+test('未捕捉の例外と Promise の拒否をマスクし、既定の出力を止める', () => {
+  const output = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const target = new EventTarget();
+  vi.stubGlobal('addEventListener', target.addEventListener.bind(target));
+  installErrorHandlers();
+  const uri = 'otpauth://totp/alice?secret=short';
+  for (const [type, data] of [
+    ['error', { error: new Error(uri) }],
+    ['error', { message: uri }],
+    ['unhandledrejection', { reason: new Error(uri) }],
+  ] as const) {
+    const event = Object.assign(new Event(type, { cancelable: true }), data);
+    expect(target.dispatchEvent(event)).toBe(false);
+  }
+  expect(output).toHaveBeenCalledTimes(3);
+  expect(JSON.stringify(output.mock.calls)).toContain('[REDACTED]');
+  expect(JSON.stringify(output.mock.calls)).not.toMatch(/short|otpauth|alice/);
 });
 
 test.each(['onCaughtError', 'onUncaughtError', 'onRecoverableError'] as const)(

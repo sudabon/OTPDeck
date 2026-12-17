@@ -91,7 +91,7 @@ export function createVaultRepo(
       requireKey(dek);
       const { blob, vault } = await latest(dek);
       const next = op(vault);
-      if (!next.ok) {
+      if (!next.ok || next.value === vault) {
         if (getState().rev !== blob.rev) update(vault, blob.rev);
         return next;
       }

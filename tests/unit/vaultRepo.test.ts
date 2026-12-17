@@ -28,8 +28,7 @@ import { fakeLock, fakeStorage } from './fakeStorage';
 
 const password = 'original password';
 
-function sharedStorage() {
-  const local = fakeStorage();
+function sharedStorage(local = fakeStorage()) {
   const withLock = fakeLock();
   function panel(iterations = 1000) {
     const state: VaultState = { vault: null, rev: null, dek: null };
@@ -119,6 +118,27 @@ test('他のパネルの更新に追従し、自分の変更や購読解除後�
   expect(a.state.rev).toBe(3);
 });
 
+test('set 完了後に通知が届いても自分の更新を再適用せず他パネルの最新 rev に追従する', async () => {
+  const queue: Array<() => void> = [];
+  const { panel } = sharedStorage(fakeStorage((notify) => queue.push(notify)));
+  const a = panel(1000);
+  const b = panel(1000);
+  await a.createInitial(password);
+  await Promise.all([a.open(), b.open()]);
+  const onError = vi.fn();
+  const unsubscribe = a.subscribe(a.update, onError);
+  await a.mutate(folder('one'));
+  await b.mutate(folder('two'));
+  await b.mutate(folder('three'));
+  expect(a.state.rev).toBe(2);
+  for (const notify of queue) notify();
+  await vi.waitFor(() => expect(a.state.rev).toBe(4));
+  expect(a.update).toHaveBeenCalledTimes(2);
+  expect(a.state.vault).toEqual(b.state.vault);
+  expect(onError).not.toHaveBeenCalled();
+  unsubscribe();
+});
+
 test('別ウィンドウがこのパネルで復号できないボールトを書いた場合、購読の onError に CorruptedVaultError が渡る', async () => {
   const { a, local } = await pair();
   const onError = vi.fn();
@@ -195,6 +215,16 @@ test('保存失敗で rev も表示も進めない', async () => {
   expect(await a.readBlob()).toEqual(blob);
   expect(a.state).toEqual(before);
   expect(a.update).not.toHaveBeenCalled();
+});
+
+test('変更のない操作は再暗号化や rev の更新をせず、他パネルの変更には追従する', async () => {
+  const { a, b, local } = await pair();
+  await a.mutate(folder('latest'));
+  local.set.mockClear();
+  await b.mutate((v) => ({ ok: true, value: v }));
+  expect(local.set).not.toHaveBeenCalled();
+  expect(b.state.rev).toBe(a.state.rev);
+  expect(b.state.vault).toEqual(a.state.vault);
 });
 
 test('ツリーの構造が正しくても不正な OTP は保存しない', async () => {

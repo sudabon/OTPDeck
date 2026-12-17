@@ -9,9 +9,10 @@ afterEach(() => vi.unstubAllGlobals());
 function startWorker(options: { existingAlarm?: boolean } = {}) {
   const local = fakeStorage();
   const session = Object.assign(fakeStorage(), {
+    setAccessLevel: vi.fn(async () => {}),
     getBytesInUse: vi.fn(async (key: string): Promise<number> => (key in session.values ? 4 : 0)),
   });
-  session.values.lastActivityAt = 1;
+  session.values.lastActivityAt = Date.now();
   const onStateChanged = { addListener: vi.fn() };
   const onMessage = { addListener: vi.fn() };
   const onAlarm = { addListener: vi.fn() };
@@ -20,7 +21,7 @@ function startWorker(options: { existingAlarm?: boolean } = {}) {
   const origin = 'chrome-extension://self';
   const qr = fakeQrChrome();
   vi.stubGlobal('addEventListener', vi.fn());
-  vi.stubGlobal('navigator', { locks: { request: fakeLock() } });
+  vi.stubGlobal('navigator', { locks: { request: vi.fn(fakeLock()) } });
   vi.stubGlobal('chrome', {
     ...qr,
     runtime: {
@@ -53,11 +54,45 @@ function startWorker(options: { existingAlarm?: boolean } = {}) {
   };
 }
 
+test('セッションを信頼済みのコンテキストに限定する', () => {
+  const { session } = startWorker();
+  expect(session.setAccessLevel).toHaveBeenCalledWith({ accessLevel: 'TRUSTED_CONTEXTS' });
+});
+
+test('アラーム作成失敗後に再試行する', async () => {
+  vi.useFakeTimers();
+  const log = vi.spyOn(logger, 'error').mockImplementation(() => {});
+  try {
+    const { create } = startWorker({ existingAlarm: false });
+    create.mockRejectedValueOnce(new Error('alarm'));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(log).toHaveBeenCalledOnce();
+  } finally {
+    log.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
+test.each([-60_000, 60_000])(
+  '期限切れ・時計の巻き戻り後の操作で延長しない (%i)',
+  async (offset) => {
+    const { local, session, message, origin, sendMessage } = startWorker();
+    await local.set({ settings: { autoLockMinutes: 1 } });
+    session.values.dek = 'AAAA';
+    session.values.lastActivityAt = Date.now() + offset;
+    message({ type: 'ACTIVITY' }, { id: 'self', url: origin + '/sidepanel.html' });
+    await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledWith({ type: 'VAULT_LOCKED' }));
+    expect(session.set).not.toHaveBeenCalled();
+    expect(session.values).toEqual({});
+    expect(session.get).not.toHaveBeenCalledWith('dek');
+  },
+);
+
 test('画面ロック時は設定を毎回読み直し、有効なときだけ削除・通知する', async () => {
   const { local, idle, session, sendMessage } = startWorker();
   await local.set({ settings: { lockOnScreenLock: false } });
-  idle('locked');
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await idle('locked');
   expect(session.remove).not.toHaveBeenCalled();
   await local.set({ settings: { lockOnScreenLock: true } });
   idle('idle');
@@ -76,7 +111,7 @@ test('自拡張のパネルからだけ操作通知を受け付け、既存ア�
   message(activity, { id: 'other', url });
   message(activity, { id: 'self', url: 'https://example.com' });
   message({ type: 'UNKNOWN' }, { id: 'self', url });
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(navigator.locks.request).not.toHaveBeenCalled();
   expect(session.set).not.toHaveBeenCalled();
   message(activity, { id: 'self', url });
   await vi.waitFor(() =>
@@ -84,8 +119,8 @@ test('自拡張のパネルからだけ操作通知を受け付け、既存ア�
   );
   expect(session.get.mock.calls.every(([key]) => key === 'lastActivityAt')).toBe(true);
   session.get.mockClear();
-  alarm({ name: 'autolock' });
-  await vi.waitFor(() => expect(session.get).toHaveBeenCalledWith('lastActivityAt'));
+  await alarm({ name: 'autolock' });
+  expect(session.get).toHaveBeenCalledWith('lastActivityAt');
   expect(session.get.mock.calls.every(([key]) => key === 'lastActivityAt')).toBe(true);
   expect(session.remove).not.toHaveBeenCalled();
   expect(create).not.toHaveBeenCalled();
@@ -129,21 +164,21 @@ test('start-qr-capture は await より前にサイドパネルを開いてか�
   );
 });
 
-test('open-panel では撮影を始めず、サイドパネルは 00 のリスナーで1回だけ開く', async () => {
+test('open-panel では撮影を始めず、サイドパネルは 00 のリスナーで1回だけ開く', () => {
   const { qr, session } = startWorker();
   qr.commands.onCommand.fire('open-panel', tab);
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(navigator.locks.request).not.toHaveBeenCalled();
   expect(qr.sidePanel.open).toHaveBeenCalledExactlyOnceWith({ windowId: 7 });
   expect(qr.scripting.executeScript).not.toHaveBeenCalled();
   expect(session.set).not.toHaveBeenCalled();
 });
 
-test('windowId が無ければ何もしない', async () => {
+test('windowId が無ければ何もしない', () => {
   const { qr, session } = startWorker();
   qr.commands.onCommand.fire('start-qr-capture', { id: 3 } as chrome.tabs.Tab);
   qr.commands.onCommand.fire('start-qr-capture', undefined);
   qr.contextMenus.onClicked.fire({ menuItemId: 'qr-capture' }, undefined);
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(navigator.locks.request).not.toHaveBeenCalled();
   expect(qr.sidePanel.open).not.toHaveBeenCalled();
   expect(qr.scripting.executeScript).not.toHaveBeenCalled();
   expect(session.set).not.toHaveBeenCalled();
@@ -153,16 +188,38 @@ test('右クリックメニューを登録し、選ばれたらサイドパネ�
   const { qr } = startWorker();
   qr.runtime.onInstalled.fire({ reason: 'install' });
   expect(qr.contextMenus.removeAll).toHaveBeenCalledOnce();
-  expect(qr.contextMenus.create).toHaveBeenCalledExactlyOnceWith({
-    id: 'qr-capture',
-    title: 'この画面のQRコードを読み取る',
-    contexts: ['all'],
-  });
+  expect(qr.contextMenus.create).toHaveBeenCalledExactlyOnceWith(
+    {
+      id: 'qr-capture',
+      title: 'この画面のQRコードを読み取る',
+      contexts: ['all'],
+    },
+    expect.any(Function),
+  );
   qr.contextMenus.onClicked.fire({ menuItemId: 'other' }, tab);
   expect(qr.sidePanel.open).not.toHaveBeenCalled();
   qr.contextMenus.onClicked.fire({ menuItemId: 'qr-capture' }, tab);
   expect(qr.sidePanel.open).toHaveBeenCalledExactlyOnceWith({ windowId: 7 });
   await vi.waitFor(() => expect(qr.scripting.executeScript).toHaveBeenCalledOnce());
+});
+
+test('メニュー登録時の削除・作成エラーを記録する', () => {
+  const { qr } = startWorker();
+  const log = vi.spyOn(logger, 'error').mockImplementation(() => {});
+  try {
+    const error = { message: 'menu error' };
+    Object.assign(chrome.runtime, { lastError: error });
+    qr.runtime.onInstalled.fire({ reason: 'install' });
+    expect(log).toHaveBeenCalledWith(error);
+    expect(qr.contextMenus.create).not.toHaveBeenCalled();
+    Object.assign(chrome.runtime, { lastError: undefined });
+    qr.runtime.onInstalled.fire({ reason: 'install' });
+    Object.assign(chrome.runtime, { lastError: error });
+    qr.contextMenus.create.mock.calls[0]![1]();
+    expect(log).toHaveBeenCalledTimes(2);
+  } finally {
+    log.mockRestore();
+  }
 });
 
 test('QR 系メッセージをサービスワーカーの処理へ渡す', async () => {
@@ -195,8 +252,8 @@ test('自動ロックのアラーム未登録時に作成し、無操作時間�
   );
 
   // 無関係なアラーム名では何もしない
-  alarm({ name: 'other' });
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await alarm({ name: 'other' });
+  expect(navigator.locks.request).not.toHaveBeenCalled();
   expect(session.remove).not.toHaveBeenCalled();
 
   // 無操作時間が autoLockMinutes（既定15分）を超えていればロックが掛かる
@@ -213,8 +270,7 @@ test('自動ロックのアラーム未登録時に作成し、無操作時間�
   expect(session.values.lastActivityAt).toBeUndefined();
 
   // lastActivityAt が無い状態（ロック済み）で再発火しても二重ロックしない
-  alarm({ name: 'autolock' });
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await alarm({ name: 'autolock' });
   expect(session.remove).toHaveBeenCalledTimes(1);
   expect(sendMessage).toHaveBeenCalledTimes(1);
 });
@@ -237,9 +293,9 @@ test('設定読み取りが失敗した場合は安全側に倒して自動ロ�
   session.remove.mockClear();
   sendMessage.mockClear();
   errorSpy.mockClear();
-  local.get.mockRejectedValueOnce(err);
-  idle('idle');
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  local.get.mockClear();
+  await idle('idle');
+  expect(local.get).not.toHaveBeenCalled();
   expect(session.remove).not.toHaveBeenCalled();
 
   // 3. idle が 'locked' のときに getSettings() が失敗しても安全側に倒してロックする

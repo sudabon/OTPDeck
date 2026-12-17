@@ -6,6 +6,30 @@ import { scheduleClipboardClear } from './clipboardClear';
 import { formatCopyToastMessage } from './format';
 import type { PanelStore } from './store';
 
+// 設定はコピー前に取得し、書き込みに成功したらロック後でも予約・通知を行う。
+export async function prepareClipboardClear(store: PanelStore) {
+  const delay = await store.getSettings().then(
+    (settings) => settings.clipboardClearSeconds,
+    (error: unknown) => {
+      logger.error(error);
+      return error instanceof RangeError ? ('invalid' as const) : ('schedule' as const);
+    },
+  );
+  return async () => {
+    if (delay === 0) return;
+    if (typeof delay === 'number') {
+      try {
+        await scheduleClipboardClear(delay);
+        return;
+      } catch (error) {
+        logger.error(error);
+      }
+    }
+    logger.warn('クリップボードの自動消去を予約できませんでした');
+    await store.reportClipboardFailure(delay === 'invalid' ? 'invalid' : 'schedule');
+  };
+}
+
 export async function copyCode(
   store: PanelStore,
   entryId: NodeId,
@@ -37,10 +61,7 @@ export async function copyCode(
     store.clock.getState().tickNow();
   }
 
-  const settings = await store.getSettings().catch((error) => {
-    logger.error(error);
-    return null;
-  });
+  const scheduleClear = await prepareClipboardClear(store);
   if (store.getSnapshot().status !== 'unlocked') return false;
   try {
     await navigator.clipboard.writeText(code);
@@ -53,29 +74,13 @@ export async function copyCode(
     return false;
   }
 
-  const path = getPath(vault, node.id);
-  const envTag = effectiveEnvTag(vault, node.id);
-  const message = formatCopyToastMessage(path, node.name, kind);
-  const tone = envTag ?? 'default';
-  const toastId = store.browse.getState().showToast({ message, tone });
-  store.recordLastUsed(node.id, nowMs);
-  if (settings?.clipboardClearSeconds !== 0) {
-    try {
-      if (!settings) throw new Error('Settings unavailable');
-      await scheduleClipboardClear(settings.clipboardClearSeconds);
-    } catch (error) {
-      const warning = 'クリップボードの自動消去を予約できませんでした';
-      logger.warn(warning);
-      logger.error(error);
-      if (store.getSnapshot().status === 'unlocked') {
-        const browse = store.browse.getState();
-        if (browse.toast?.id === toastId) {
-          browse.showToast({ message: message + '\n' + warning, tone, durationMs: 4000 });
-        } else {
-          browse.showToast({ message: warning, tone: 'error', durationMs: 4000 });
-        }
-      }
-    }
+  if (store.getSnapshot().status === 'unlocked') {
+    const path = getPath(vault, node.id);
+    const tone = effectiveEnvTag(vault, node.id) ?? 'default';
+    const message = formatCopyToastMessage(path, node.name, kind);
+    store.browse.getState().showToast({ message, tone });
+    store.recordLastUsed(node.id, nowMs);
   }
+  await scheduleClear();
   return true;
 }

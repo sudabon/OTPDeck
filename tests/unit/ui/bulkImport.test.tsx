@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vitest';
@@ -13,6 +13,37 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+test('一括保存中は戻る・キャンセル・Esc で閉じず、後続の取り込みを維持する', async () => {
+  const { store, local, setupUser } = await createUnlockedHarness();
+  const user = setupUser();
+  store.browse.getState().openBulkImport();
+  render(<Panel store={store} />);
+  const dialog = within(screen.getByRole('dialog', { name: '一括取り込み' }));
+  fireEvent.change(dialog.getByRole('textbox'), {
+    target: { value: 'otpauth://totp/test?secret=JBSWY3DPEHPK3PXP' },
+  });
+  await user.click(dialog.getByRole('button', { name: '読み込む' }));
+  let finish!: () => void;
+  local.set.mockReturnValueOnce(
+    new Promise<void>((resolve) => {
+      finish = resolve;
+    }),
+  );
+  await user.click(dialog.getByRole('button', { name: '取り込む' }));
+  await waitFor(() => expect(local.set).toHaveBeenCalledOnce());
+  for (const name of ['戻る', 'キャンセル'])
+    expect(dialog.getByRole('button', { name })).toHaveProperty('disabled', true);
+  await user.keyboard('{Escape}');
+  expect(store.browse.getState().activeImportScreen).toBe('bulk');
+  const next = structuredClone(store.browse.getState().bulkImportResult!);
+  act(() => store.browse.getState().openBulkImport(next));
+  await act(async () => finish());
+  expect(store.browse.getState().bulkImportResult).toBe(next);
+  await act(() => store.lockNow());
+  expect(screen.getByText(/保存前の取り込みを破棄しました/)).toBeTruthy();
+  expect(store.browse.getState().bulkImportResult).toBeNull();
 });
 
 describe('BulkImport (10.1–10.4)', () => {

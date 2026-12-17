@@ -105,6 +105,7 @@ export function Backup({ store, vault }: { store: PanelStore; vault: Vault }) {
           new Blob([JSON.stringify(backup)], { type: 'application/json' }),
           'totp-tree-backup-' + localDate(new Date()).compact + '.json',
         );
+        browse.showToast({ message: '暗号化バックアップのダウンロードを開始しました' });
         setStep('home');
       } else if (file) {
         const text = await file.text();
@@ -122,6 +123,8 @@ export function Backup({ store, vault }: { store: PanelStore; vault: Vault }) {
   }
   function restore(backup: Vault, mode: 'replace' | 'folder' | 'root') {
     return run(async () => {
+      if (mode !== 'replace') await store.flushLastUsed();
+      if (!active.current) return;
       const now = Date.now();
       const folderName = '復元 ' + localDate(new Date(now)).day;
       const options = { now, newId: () => crypto.randomUUID() };

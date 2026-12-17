@@ -169,10 +169,12 @@ export function createQrCaptureWorker({
     await notify({ type: 'QR_CAPTURE_CANCELLED', windowId: current.windowId });
   }
 
-  function onTabRemoved(tabId: number) {
+  function cancelWaiting(tabId: number, sender?: chrome.runtime.MessageSender) {
     return locked(async () => {
       const current = await getQrCapture(session);
-      if (current?.state === 'waiting' && current.tabId === tabId) await abandon(current);
+      if (current?.state !== 'waiting' || current.tabId !== tabId) return;
+      if (sender && current.documentId !== sender.documentId) return;
+      await abandon(current);
     });
   }
 
@@ -215,7 +217,12 @@ export function createQrCaptureWorker({
     if (tab?.id === undefined || sender.frameId !== 0) return;
     await locked(async () => {
       const current = await getQrCapture(session);
-      if (current?.state !== 'waiting' || current.tabId !== tab.id) return;
+      if (
+        current?.state !== 'waiting' ||
+        current.tabId !== tab.id ||
+        current.documentId !== sender.documentId
+      )
+        return;
       const base: QrCaptureBase = {
         tabId: current.tabId,
         windowId: current.windowId,
@@ -235,7 +242,8 @@ export function createQrCaptureWorker({
       let imageDataUrl: string;
       try {
         imageDataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
-      } catch {
+      } catch (error) {
+        logger.error(error);
         await fail(base, 'capture_error');
         return;
       }
@@ -246,8 +254,7 @@ export function createQrCaptureWorker({
         await fail(base, 'capture_error');
         return;
       }
-      // 画像はメッセージでだけ渡し、どこにも保存しない。受け手がいなければ捨てる。
-      // 参照はこの関数のローカル変数だけなので、送信が終われば残らない。
+      // 画像はストレージに保存しない。拡張ページに配信されるので、受信側で windowId を照合する。
       await notify({
         type: 'QR_CAPTURED',
         imageDataUrl,
@@ -310,7 +317,7 @@ export function createQrCaptureWorker({
         if (msg.windowId !== undefined) return;
         if (sender.tab?.id === undefined || sender.frameId !== 0 || isFromExtensionPage(sender))
           return;
-        return onTabRemoved(sender.tab.id).catch((error) =>
+        return cancelWaiting(sender.tab.id, sender).catch((error) =>
           unexpectedFailure(error, sender.tab!.windowId),
         );
       case 'QR_CAPTURED':
@@ -324,11 +331,20 @@ export function createQrCaptureWorker({
   function register() {
     chrome.runtime.onInstalled.addListener(() => {
       chrome.contextMenus.removeAll(() => {
-        chrome.contextMenus.create({
-          id: QR_MENU_ID,
-          title: QR_MENU_TITLE,
-          contexts: ['all'],
-        });
+        if (chrome.runtime.lastError) {
+          logger.error(chrome.runtime.lastError);
+          return;
+        }
+        chrome.contextMenus.create(
+          {
+            id: QR_MENU_ID,
+            title: QR_MENU_TITLE,
+            contexts: ['all'],
+          },
+          () => {
+            if (chrome.runtime.lastError) logger.error(chrome.runtime.lastError);
+          },
+        );
       });
     });
     chrome.commands.onCommand.addListener((command, tab) => {
@@ -340,13 +356,13 @@ export function createQrCaptureWorker({
       openPanelAndStart(tab, 'menu');
     });
     chrome.tabs.onRemoved.addListener((tabId) => {
-      void onTabRemoved(tabId);
+      return cancelWaiting(tabId).catch(logger.error);
     });
     // 別のページへ移動したら待ちを終える。移動の開始時は元の文書がまだ残っているので、
     // 読み込みの完了時にも確かめる。
     chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
       if (changeInfo.status === 'loading' || changeInfo.status === 'complete')
-        void onTabLoading(tabId);
+        return onTabLoading(tabId).catch(logger.error);
     });
   }
 

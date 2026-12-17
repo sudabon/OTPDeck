@@ -14,7 +14,7 @@ import { getPath, isOnTree } from '../../core/tree';
 import type { EntryNode, Vault } from '../../core/types';
 import { fitsQr, renderQrPng, renderQrSvg } from '../../qr/render';
 import { logger } from '../../logging/logger';
-import { scheduleClipboardClear } from '../clipboardClear';
+import { prepareClipboardClear } from '../copy';
 import { saveBlob } from '../download';
 import type { PanelStore, QrExportState } from '../store';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -229,10 +229,7 @@ function Viewer({ store, vault, state, close }: Props & { state: QrExportState }
             onClick={() => {
               if (!active()) return;
               void (async () => {
-                const settings = await store.getSettings().catch((error) => {
-                  logger.error(error);
-                  return null;
-                });
+                const scheduleClear = await prepareClipboardClear(store);
                 if (!active()) return;
                 try {
                   await navigator.clipboard.writeText(uri);
@@ -241,26 +238,8 @@ function Viewer({ store, vault, state, close }: Props & { state: QrExportState }
                   toast('コピーできませんでした');
                   return;
                 }
-                const message = 'URIをコピーしました';
-                const toastId = active() ? store.browse.getState().showToast({ message }) : null;
-                if (settings?.clipboardClearSeconds !== 0) {
-                  try {
-                    if (!settings) throw new Error('Settings unavailable');
-                    await scheduleClipboardClear(settings.clipboardClearSeconds);
-                  } catch (error) {
-                    const warning = 'クリップボードの自動消去を予約できませんでした';
-                    logger.warn(warning);
-                    logger.error(error);
-                    if (store.getSnapshot().status === 'unlocked') {
-                      const browse = store.browse.getState();
-                      if (toastId !== null && browse.toast?.id === toastId) {
-                        browse.showToast({ message: message + '\n' + warning, durationMs: 4000 });
-                      } else {
-                        browse.showToast({ message: warning, tone: 'error', durationMs: 4000 });
-                      }
-                    }
-                  }
-                }
+                if (active()) store.browse.getState().showToast({ message: 'URIをコピーしました' });
+                await scheduleClear();
               })();
             }}
           >

@@ -1,7 +1,7 @@
-import { parseVault } from '../core/parseVault';
+import { parseVaultResult } from '../core/parseVault';
 import type { Vault } from '../core/types';
 import { fromBase64, toBase64 } from './base64';
-import { assertKdfIterations, DEFAULT_KDF_ITERATIONS, deriveKek } from './kdf';
+import { assertKdfIterations, DEFAULT_KDF_ITERATIONS, MAX_KDF_ITERATIONS, deriveKek } from './kdf';
 
 type Bytes = Uint8Array<ArrayBuffer>;
 interface Ciphertext {
@@ -30,6 +30,9 @@ export class CorruptedVaultError extends Error {
 export class UnsupportedFormatError extends Error {
   override name = 'UnsupportedFormatError';
 }
+export class KdfLimitError extends Error {
+  override name = 'KdfLimitError';
+}
 
 export class VaultDataError extends CorruptedVaultError {
   override name = 'VaultDataError';
@@ -50,7 +53,7 @@ export function assertVaultBlob(value: unknown): asserts value is VaultBlob {
     !kdf ||
     kdf.name !== 'PBKDF2' ||
     kdf.hash !== 'SHA-256' ||
-    // 旧版で保存されたボールトは読み出せるようにし、新規の鍵のラップ時に上限を適用する。
+    // 旧版の保存形式は受け付ける。鍵を導出する直前に unwrap で処理量を制限する。
     !Number.isSafeInteger(kdf.iterations) ||
     kdf.iterations < 1 ||
     kdf.iterations > 0xffffffff ||
@@ -108,7 +111,18 @@ async function wrap(rawDek: Bytes, password: string, iterations: number): Promis
 
 async function unwrap(blob: VaultBlob, password: string): Promise<Bytes> {
   assertVaultBlob(blob);
-  const kek = await deriveKek(password, decode(blob.kdf.salt, 16), blob.kdf.iterations);
+  const { iterations } = blob.kdf;
+  const salt = decode(blob.kdf.salt, 16);
+  // 旧版で意図的に上限を超えて設定した場合だけ、利用者が今回の導出を許可できる。
+  if (
+    iterations > MAX_KDF_ITERATIONS &&
+    (typeof globalThis.confirm !== 'function' ||
+      !globalThis.confirm(
+        `鍵の導出に必要な反復回数（${iterations}回）が上限を超えています。データが破損している可能性があり、処理には長時間かかります。旧版でこの回数に設定した場合のみ続行してください。続行しますか？`,
+      ))
+  )
+    throw new KdfLimitError();
+  const kek = await deriveKek(password, salt, iterations);
   try {
     return await open(kek, blob.wrappedKey, keyAAD);
   } catch (error) {
@@ -136,21 +150,27 @@ export async function encryptVaultData(vault: Vault, dek: CryptoKey): Promise<Ci
 export async function decryptVaultData(data: Ciphertext, dek: CryptoKey): Promise<Vault> {
   let bytes: Bytes | undefined;
   let stage: VaultDataError['stage'] = 'decrypt';
-  let vault: Vault | null;
+  let result: ReturnType<typeof parseVaultResult>;
   try {
     bytes = await open(dek, data, dataAAD);
     stage = 'json';
     const raw: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
     stage = 'schema';
-    vault = parseVault(raw);
+    result = parseVaultResult(raw);
   } catch {
     // パーサーの例外には平文が含まれ得るため、失敗した段階だけを伝える。
     throw new VaultDataError(stage);
   } finally {
     bytes?.fill(0);
   }
-  if (!vault) throw new VaultDataError('schema');
-  return vault;
+  if (result.ok) return result.value;
+  const error =
+    result.error.code === 'UNSUPPORTED_SCHEMA'
+      ? new UnsupportedFormatError('Unsupported vault schema')
+      : new VaultDataError('schema');
+  error.message += ' (' + result.error.code + ')';
+  error.cause = result.error;
+  throw error;
 }
 
 export async function createVaultBlob(

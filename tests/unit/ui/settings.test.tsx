@@ -56,12 +56,28 @@ test.each(['追加', 'メニュー'])('%s を開いて上下キーで項目を�
   expect(document.activeElement).toBe(button(label));
 });
 
-test('設定画面でも自動消去に失敗したことを表示する', async () => {
-  const { open, session } = await setup();
+test('範囲外の消去秒数を警告し、0 を明示的に保存できる', async () => {
+  const { open, user, local, save } = await setup();
+  await act(() => local.set({ settings: { clipboardClearSeconds: 601 } }));
+  await open();
+  expect(screen.getByRole('alert').textContent).toContain('消去秒数');
+  const input = field(/クリップボード/);
+  await user.clear(input);
+  await user.type(input, '0{Enter}');
+  await waitFor(() => expect(local.values.settings).toMatchObject({ clipboardClearSeconds: 0 }));
+  expect(save).toHaveBeenCalledOnce();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+test('設定画面で自動消去の失敗を確認するまでセッションに保持する', async () => {
+  const { open, session, user } = await setup();
   await open();
   await act(() => session.set({ clipboardClearFailed: true }));
-  expect(screen.getByTestId('toast').textContent).toContain('手動で消去してください');
+  expect(screen.getByRole('alert').textContent).toContain('手動で消去してください');
+  expect(session.values.clipboardClearFailed).toBe(true);
+  await user.click(button('自動消去の警告を閉じる'));
   expect(session.values.clipboardClearFailed).toBeUndefined();
+  expect(screen.queryByRole('alert')).toBeNull();
 });
 
 test('開くと保存済みの値が入り、戻ると元の階層に戻る', async () => {

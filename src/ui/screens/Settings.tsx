@@ -20,17 +20,21 @@ function Field({
   name,
   index,
   saved,
+  invalid = false,
 }: {
   store: PanelStore;
   name: SettingInputKey;
   index?: number;
   saved: string | number;
+  invalid?: boolean;
 }) {
   const id = 'setting-' + name + (index ?? '');
   const [draft, setDraft] = useState<string>();
   const [error, setError] = useState('');
   const pending = useRef<string | null>(null);
   const hint = name === 'clipboardClearSeconds';
+  const warning =
+    error || (invalid ? '保存された消去秒数が不正です。0〜600 の整数を入力してください。' : '');
 
   async function commit() {
     if (draft === undefined || draft === pending.current) return;
@@ -81,14 +85,14 @@ function Field({
             void commit();
           }
         }}
-        aria-invalid={error ? true : undefined}
+        aria-invalid={warning ? true : undefined}
         aria-describedby={
-          [error && id + '-error', hint && id + '-hint'].filter(Boolean).join(' ') || undefined
+          [warning && id + '-error', hint && id + '-hint'].filter(Boolean).join(' ') || undefined
         }
       />
-      {error && (
+      {warning && (
         <p id={id + '-error'} role="alert">
-          {error}
+          {warning}
         </p>
       )}
       {hint && (
@@ -148,10 +152,12 @@ export function Settings({
   store,
   settings,
   page,
+  invalidClipboardDelay,
 }: {
   store: PanelStore;
   settings: Values;
   page: 'settings' | 'password';
+  invalidClipboardDelay?: boolean;
 }) {
   const [error, setError] = useState('');
   const [pendingLock, setPendingLock] = useState<boolean>();
@@ -207,7 +213,12 @@ export function Settings({
           OSの画面ロックで即ロックする
         </label>
         {error && <p role="alert">{error}</p>}
-        <Field store={store} name="clipboardClearSeconds" saved={settings.clipboardClearSeconds} />
+        <Field
+          store={store}
+          name="clipboardClearSeconds"
+          saved={invalidClipboardDelay ? '' : settings.clipboardClearSeconds}
+          invalid={invalidClipboardDelay}
+        />
         <button type="button" onClick={() => store.browse.setState({ settingsPage: 'password' })}>
           マスターパスワードを変更
         </button>

@@ -1,6 +1,7 @@
 import { memo, useEffect, useState, useSyncExternalStore } from 'react';
 import { counterAt, secondsRemaining } from '../../core/totp';
 import type { EntryNode } from '../../core/types';
+import { logger } from '../../logging/logger';
 import type { ClockStore } from '../clock';
 import type { CodeCache } from '../codeCache';
 import { codePlaceholder, formatNextCodeCopyLabel, splitCode } from '../format';
@@ -28,7 +29,7 @@ interface AsyncCodeDigitsProps {
 function AsyncCodeDigits({ entry, counter, currentCounter, codeCache }: AsyncCodeDigitsProps) {
   const { secret, algorithm, digits, period } = entry.otp;
   const requestKey = `${entry.id}:${secret}:${algorithm}:${digits}:${period}:${counter.toString()}`;
-  const [resolved, setResolved] = useState<{ key: string; code: string } | null>(null);
+  const [resolved, setResolved] = useState<{ key: string; code: string | null } | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -40,7 +41,9 @@ function AsyncCodeDigits({ entry, counter, currentCounter, codeCache }: AsyncCod
         }
       })
       .catch(() => {
-        // 計算失敗時はプレースホルダを維持する。
+        if (!active) return;
+        logger.error('TOTP calculation failed');
+        setResolved({ key: requestKey, code: null });
       });
     return () => {
       active = false;
@@ -58,6 +61,12 @@ function AsyncCodeDigits({ entry, counter, currentCounter, codeCache }: AsyncCod
     requestKey,
   ]);
 
+  if (resolved?.key === requestKey && resolved.code === null)
+    return (
+      <span role="alert" className={styles.error}>
+        コード計算失敗
+      </span>
+    );
   const code = resolved && resolved.key === requestKey ? resolved.code : null;
   const [first, second] = code ? splitCode(code) : codePlaceholder(digits);
 
@@ -95,7 +104,7 @@ function NextCodeButton({
     cached !== undefined
       ? ''
       : `${entry.id}:${secret}:${algorithm}:${digits}:${period}:${nextCounter.toString()}`;
-  const [resolved, setResolved] = useState<{ key: string; code: string } | null>(null);
+  const [resolved, setResolved] = useState<{ key: string; code: string | null } | null>(null);
 
   useEffect(() => {
     if (cached !== undefined) return;
@@ -107,7 +116,11 @@ function NextCodeButton({
           setResolved({ key: requestKey, code });
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!active) return;
+        logger.error('Next TOTP calculation failed');
+        setResolved({ key: requestKey, code: null });
+      });
     return () => {
       active = false;
     };
@@ -125,6 +138,12 @@ function NextCodeButton({
     requestKey,
   ]);
 
+  if (cached === undefined && resolved?.key === requestKey && resolved.code === null)
+    return (
+      <span role="alert" className={styles.error}>
+        次のコード計算失敗
+      </span>
+    );
   const nextCode =
     cached !== undefined ? cached : resolved && resolved.key === requestKey ? resolved.code : null;
   const [first, second] = nextCode ? splitCode(nextCode) : codePlaceholder(digits);

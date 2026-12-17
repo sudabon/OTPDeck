@@ -74,6 +74,7 @@ test('暗号化の照合、不一致、長さ、日付', async () => {
       'totp-tree-backup-20261211.json',
     ),
   );
+  expect(screen.getByText(/暗号化バックアップのダウンロードを開始/)).toBeTruthy();
 });
 test('復号失敗、形式、内容エラーでは書き込まない', async () => {
   const { store } = await setup();
@@ -107,6 +108,17 @@ test('置き換えの中止・承認、鍵とゴミ箱、undo', async () => {
   expect(store.browse.getState().edit.undo).toBeNull();
   expect(local.values.vault).toMatchObject({ kdf: before.kdf, wrappedKey: before.wrappedKey });
 });
+test('追加復元で保留中の最終使用時刻を失わない', async () => {
+  const { store } = await setup();
+  const now = Date.now();
+  store.recordLastUsed(ids.prodAdmin, now);
+  click('バックアップから復元');
+  await load();
+  fireEvent.click(within(screen.getByRole('dialog')).getByText('追加'));
+  await screen.findByText(/件のエントリを「復元/);
+  expect(store.getSnapshot().vault?.nodes[ids.prodAdmin]).toMatchObject({ lastUsedAt: now });
+});
+
 test.each([false, true])('追加 深さ超過 %s', async (deep) => {
   const { store, local } = await setup();
   const r = createFolder(backup, ids.prod, 'third');

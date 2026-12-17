@@ -10,6 +10,7 @@ test.each([
   [899_999, 0, false],
   [900_000, null, false],
   [900_001, 1, true],
+  [1, 2, true],
 ] as const)('無操作の境界 %i %s', (now, last, expected) => {
   expect(shouldAutoLock(now, last, DEFAULT_SETTINGS)).toBe(expected);
 });

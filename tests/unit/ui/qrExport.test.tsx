@@ -190,7 +190,7 @@ test.each(['large', 'print'])('印刷前の環境設定と容量検証 %s', asyn
 });
 
 test('URIをコピーするとクリップボード自動消去を予約し、失敗時は警告を出す', async () => {
-  const { store, local } = await setup();
+  const { store, local, session } = await setup();
   await local.set({ settings: { clipboardClearSeconds: 15 } });
   const schedule = vi.spyOn(clear, 'scheduleClipboardClear').mockResolvedValueOnce(undefined);
   await auth();
@@ -211,12 +211,15 @@ test('URIをコピーするとクリップボード自動消去を予約し、�
   const warning = 'クリップボードの自動消去を予約できませんでした';
   expect(warn).toHaveBeenCalledWith(warning);
   expect(err).toHaveBeenCalledWith(expect.any(Error));
-  expect(store.browse.getState().toast?.message).toBe('URIをコピーしました\n' + warning);
-  // モーダル表示中のトーストは最前面の dialog 内に描画され、inert な背後に隠れない
+  expect(store.browse.getState().toast?.message).toBe('URIをコピーしました');
+  // 警告も最前面の dialog 内に描画され、inert な背後に隠れない
   const dialog = screen.getByRole('dialog', { name: 'QRコードで書き出し' });
   expect(dialog.contains(screen.getByTestId('toast'))).toBe(true);
+  expect(dialog.contains(screen.getByRole('alert'))).toBe(true);
+  expect(screen.getByRole('alert').textContent).toContain(warning);
+  await act(() => store.dismissClipboardWarning());
 
-  // トーストが先に消えても、予約失敗の警告トーストは別途表示される
+  // 予約の完了前にロックされても、警告はロック画面とセッションに残る。
   let rejectSchedule!: (error: Error) => void;
   schedule.mockImplementationOnce(
     () =>
@@ -227,15 +230,10 @@ test('URIをコピーするとクリップボード自動消去を予約し、�
   await act(async () => {
     click('URIをコピー');
   });
-  act(() => {
-    store.browse.getState().dismissToast();
-  });
+  await act(() => store.lockNow());
   await act(async () => {
     rejectSchedule(new Error('late failure'));
   });
-  expect(store.browse.getState().toast).toMatchObject({
-    message: warning,
-    tone: 'error',
-    durationMs: 4000,
-  });
+  expect(screen.getByRole('alert').textContent).toContain(warning);
+  expect(session.values).toEqual({ clipboardClearFailed: 'schedule' });
 });

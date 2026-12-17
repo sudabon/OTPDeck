@@ -11,6 +11,35 @@
   overflow: auto;
 }
 
+.clipboardWarning {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: var(--surface-elevated);
+  color: var(--error);
+  border-left: 4px solid currentColor;
+  padding: 10px 12px;
+  font: 600 13px/1.5 var(--font-sans);
+}
+
+dialog > .clipboardWarning {
+  position: fixed;
+  inset: 8px 8px auto;
+  z-index: 40;
+  box-shadow: var(--shadow-toast);
+}
+
+.clipboardWarning button {
+  flex: none;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+
 .panel {
   background: var(--surface);
   color: var(--text);

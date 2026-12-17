@@ -16,7 +16,7 @@ export function fakeLock(): WithLock {
   };
 }
 
-export function fakeStorage() {
+export function fakeStorage(deliver: (notify: () => void) => void = (notify) => notify()) {
   const values: Record<string, unknown> = {};
   const listeners = new Set<StorageListener>();
   function change(items: Record<string, unknown>) {
@@ -26,8 +26,13 @@ export function fakeStorage() {
       if (newValue === undefined) delete values[key];
       else values[key] = structuredClone(newValue);
     }
-    // set の解決より変更通知が早い場合も再現する。
-    for (const listener of listeners) listener(structuredClone(changes));
+    // 既定は set の解決前。通知をキューに積むテストでは解決後の順序も再現する。
+    const recipients = [...listeners];
+    const snapshot = structuredClone(changes);
+    deliver(() => {
+      for (const listener of recipients)
+        if (listeners.has(listener)) listener(structuredClone(snapshot));
+    });
   }
   return {
     values,

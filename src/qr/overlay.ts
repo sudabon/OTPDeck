@@ -1,3 +1,4 @@
+import { logger } from '../logging/logger';
 import { isMsg, type Msg, type Rect, type Size } from '../messaging/types';
 import { isTooSmall, normalizeRect, type Point } from './selection';
 
@@ -108,8 +109,7 @@ function overlayGlobal(): OverlayGlobal {
 
 const defaultDeps: OverlayDeps = {
   send: (msg) => {
-    // 拡張の更新などで送れなくても、ページ側でできることはない。
-    chrome.runtime.sendMessage(msg).catch(() => {});
+    chrome.runtime.sendMessage(msg).catch(logger.error);
   },
   nextFrame: (cb) => requestAnimationFrame(() => cb()),
 };

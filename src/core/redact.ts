@@ -1,6 +1,8 @@
 const MASK = '[REDACTED]';
 
 function redactString(value: string): string {
+  // 区切りの多い長大な入力での正規表現の再走査と、切り詰めによる秘密の部分露出を防ぐ。
+  if (value.length > 4096) return MASK;
   return value
     .replace(/otpauth(?:-migration)?:\/\/[^\s"'`]+/gi, MASK)
     .replace(/data:image\/[^\s"'`]+/gi, MASK)

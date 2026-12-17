@@ -908,7 +908,12 @@ export function Browse({ store, headerActions }: BrowseProps) {
   if (settingsPage) {
     return (
       <>
-        <Settings store={store} settings={snapshot.settings} page={settingsPage} />
+        <Settings
+          store={store}
+          settings={snapshot.settings}
+          page={settingsPage}
+          invalidClipboardDelay={snapshot.invalidClipboardDelay}
+        />
         <Toast browse={store.browse} />
       </>
     );

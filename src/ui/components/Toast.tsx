@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useSyncExternalStore } from 'react';
+import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useStore } from 'zustand';
-import { getTopModal, subscribeTopModal } from '../dialogs/Modal';
+import { useTopModal } from '../dialogs/Modal';
 import type { BrowseStore, ToastTone } from '../store';
 import styles from './Toast.module.css';
 
@@ -20,12 +20,7 @@ const TONE_CLASS: Record<ToastTone, string> = {
 
 export function Toast({ browse }: ToastProps) {
   const toast = useStore(browse, (s) => s.toast);
-  const subscribe = useCallback(
-    (listener: () => void) => subscribeTopModal(browse, listener),
-    [browse],
-  );
-  const getSnapshot = useCallback(() => getTopModal(browse), [browse]);
-  const topModal = useSyncExternalStore(subscribe, getSnapshot);
+  const topModal = useTopModal(browse);
 
   useEffect(() => {
     if (!toast) return;

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { totp } from '../../../src/core/totp';
 import { createEmptyVault, createFolder, trash } from '../../../src/core/tree';
@@ -27,6 +27,82 @@ function unwrap(res: Result<Vault, TreeError>): Vault {
   if (!res.ok) throw new Error(`Tree error: ${res.error.code}`);
   return res.value;
 }
+
+const request = {
+  otp: { secret: 'JBSWY3DPEHPK3PXP', algorithm: 'SHA1', digits: 6, period: 30 },
+  account: 'ops',
+  openedAt: ROOT_ID,
+} as const;
+
+test.each(['default', 'picker', 'edit', 'removed'])(
+  '同名フォルダでも保存先の ID を保持する (%s)',
+  async (route) => {
+    let v = createEmptyVault();
+    for (const [parent, id, name] of [
+      [ROOT_ID, 'a', 'Service'],
+      [ROOT_ID, 'b', 'Service'],
+      ['b', 'first', 'prod'],
+      ['b', 'second', 'prod'],
+    ] as const) {
+      v = unwrap(createFolder(v, parent, name, undefined, undefined, { genId: () => id }));
+    }
+    const { store, setupUser } = await createUnlockedHarness(v);
+    store.browse
+      .getState()
+      .startImport({ ...request, openedAt: route === 'picker' ? ROOT_ID : 'second' });
+    const user = setupUser();
+    render(<Panel store={store} />);
+    if (route === 'picker') {
+      await user.click(screen.getByRole('button', { name: 'その他の場所…' }));
+      const picker = within(screen.getByRole('dialog', { name: 'フォルダを選択' }));
+      await user.click(picker.getByRole('button', { name: 'Service を展開' }));
+      await user.click(picker.getByTestId('folder-picker-item-second'));
+      await user.click(picker.getByRole('button', { name: '選択' }));
+    }
+    if (route === 'edit')
+      fireEvent.change(screen.getByLabelText('環境'), { target: { value: 'PROD' } });
+    if (route === 'removed')
+      await act(async () => {
+        await store.repo.mutate((cur) => trash(cur, ['second']));
+      });
+    await user.click(screen.getByRole('button', { name: '保存' }));
+    if (route === 'removed') {
+      expect((await screen.findByRole('alert')).textContent).toContain(
+        '保存先のフォルダが見つかりません',
+      );
+    } else {
+      await waitFor(() =>
+        expect(store.browse.getState().currentFolderId).toBe(route === 'edit' ? 'first' : 'second'),
+      );
+    }
+  },
+);
+
+test('保存中は閉じられず、保存完了時に後続の取り込みを消さない', async () => {
+  const { store, setupUser, local } = await createUnlockedHarness();
+  const user = setupUser();
+  store.browse.getState().startImport(request);
+  render(<Panel store={store} />);
+  let finish!: () => void;
+  const saving = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  local.set.mockReturnValueOnce(saving);
+  const dialog = screen.getByRole('dialog', { name: '取り込み' });
+  await user.click(within(dialog).getByRole('button', { name: '保存' }));
+  await waitFor(() => expect(local.set).toHaveBeenCalledOnce());
+  expect(within(dialog).getByRole('button', { name: '閉じる' })).toHaveProperty('disabled', true);
+  await user.keyboard('{Escape}');
+  expect(store.browse.getState().pendingImport).toBe(request);
+  const next = { ...request, account: 'next' };
+  act(() => store.browse.getState().startImport(next));
+  await act(async () => {
+    finish();
+    await saving;
+  });
+  expect(store.browse.getState().pendingImport).toBe(next);
+  expect(screen.getByLabelText('ロール')).toHaveProperty('value', 'next');
+});
 
 describe('ImportDialog (9.1–9.7)', () => {
   test('9.1–9.4 階層ラベル変更、詳細欄（桁数変更で即再計算・周期0で無効）、コンボボックス、その他の場所、保存後ハイライトと sourceOrigin', async () => {
@@ -247,6 +323,9 @@ describe('ImportDialog (9.1–9.7)', () => {
     // ロックするとダイアログが閉じ、解除後も再表示されない
     await store.lockNow();
     await waitFor(() => expect(store.getSnapshot().status).toBe('locked'));
+    expect(await screen.findByText(/保存前の取り込みを破棄しました/)).toBeTruthy();
+    expect(store.browse.getState().pendingImport).toBeNull();
+    expect(document.body.textContent).not.toContain('JBSWY3DPEHPK3PXP');
     await store.unlock('password1234');
     await waitFor(() => expect(store.getSnapshot().status).toBe('unlocked'));
     expect(screen.queryByRole('dialog', { name: '取り込み' })).toBeNull();

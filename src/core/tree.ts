@@ -929,6 +929,7 @@ export function dissolveFolder(
   return ok({ ...v, nodes: nextNodes });
 }
 
+// 選択範囲の最上位だけを親の children から外す。子孫は内部の親子関係を保ったまま復元する。
 export function trash(v: Vault, ids: NodeId[], ctx?: TreeContext): Result<Vault, TreeError> {
   for (const id of ids) {
     if (!isOnTree(v, id)) return err('NOT_FOUND', id);
@@ -990,6 +991,7 @@ export function restore(v: Vault, ids: NodeId[], ctx?: TreeContext): Result<Vaul
   for (const id of unique) {
     const node = nextNodes[id]!;
     const origParentId = node.deletedFrom;
+    // 元の親がツリー上にない場合や、配下を含めて深さの上限を超える場合はホームへ戻す。
     let destId: NodeId = ROOT_ID;
 
     if (origParentId !== undefined && isOnTree(working, origParentId)) {

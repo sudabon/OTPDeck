@@ -16,6 +16,7 @@ const pageSender = (tabId: number, frameId = 0) =>
     url: 'https://stg.example.com/mfa',
     origin: 'https://stg.example.com',
     frameId,
+    documentId: 'doc-1',
     tab: { id: tabId, windowId: 7, title: 'MFA', active: true },
   }) as chrome.runtime.MessageSender;
 
@@ -214,6 +215,20 @@ test('別タブ・子フレーム・待ちでないときの選択は無視す�
   expect(session.values[QR_CAPTURE_KEY]).toEqual(waiting(3));
 });
 
+test.each(['previous-document', undefined])(
+  '同じタブでも送信元の文書が異なれば確定・中止を無視する (%s)',
+  async (documentId) => {
+    const { qr, session, worker, sent } = setup();
+    await session.set({ [QR_CAPTURE_KEY]: waiting(3) });
+    const sender = { ...pageSender(3), documentId };
+    await worker.handleMessage(region, sender);
+    await worker.handleMessage({ type: 'QR_CAPTURE_CANCELLED' }, sender);
+    expect(qr.tabs.captureVisibleTab).not.toHaveBeenCalled();
+    expect(sent).toEqual([]);
+    expect(session.values[QR_CAPTURE_KEY]).toEqual(waiting(3));
+  },
+);
+
 test('確定は1回だけ撮影する', async () => {
   const { qr, session, worker } = setup();
   await session.set({ [QR_CAPTURE_KEY]: waiting(3) });
@@ -281,15 +296,14 @@ test('注入した文書を記録し、読み込みが起きても文書が残�
   await worker.startCapture({ tabId: 3, windowId: 7 }, 'shortcut');
   expect(session.values[QR_CAPTURE_KEY]).toEqual(waiting(3));
   // iframe の読み込みでもタブは loading になる。文書が残っていれば中止しない。
-  qr.tabs.onUpdated.fire(3, { status: 'loading' });
-  qr.tabs.onUpdated.fire(3, { status: 'complete' });
-  await vi.waitFor(() =>
-    expect(qr.scripting.executeScript).toHaveBeenCalledWith({
-      target: { tabId: 3, documentIds: ['doc-1'] },
-      func: expect.any(Function),
-    }),
-  );
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await Promise.all([
+    ...qr.tabs.onUpdated.fire(3, { status: 'loading' }),
+    ...qr.tabs.onUpdated.fire(3, { status: 'complete' }),
+  ]);
+  expect(qr.scripting.executeScript).toHaveBeenCalledWith({
+    target: { tabId: 3, documentIds: ['doc-1'] },
+    func: expect.any(Function),
+  });
   expect(sent).toEqual([]);
   expect(session.values[QR_CAPTURE_KEY]).toEqual(waiting(3));
 });
@@ -298,9 +312,8 @@ test('注入した文書が無くなっていたら（別ページへ移動）�
   const { qr, session, sent } = setup();
   await session.set({ [QR_CAPTURE_KEY]: waiting(3) });
   qr.scripting.executeScript.mockRejectedValue(new Error('No document with id doc-1'));
-  qr.tabs.onUpdated.fire(9, { status: 'complete' });
-  qr.tabs.onUpdated.fire(3, { title: 'changed' });
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await Promise.all(qr.tabs.onUpdated.fire(9, { status: 'complete' }));
+  await Promise.all(qr.tabs.onUpdated.fire(3, { title: 'changed' }));
   expect(qr.scripting.executeScript).not.toHaveBeenCalled();
   expect(sent).toEqual([]);
 
@@ -313,8 +326,7 @@ test('注入した文書が無くなっていたら（別ページへ移動）�
 test('対象タブが閉じられたら待ちを終える', async () => {
   const { qr, session, sent } = setup();
   await session.set({ [QR_CAPTURE_KEY]: waiting(3) });
-  qr.tabs.onRemoved.fire(9, {});
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await Promise.all(qr.tabs.onRemoved.fire(9, {}));
   expect(sent).toEqual([]);
   qr.tabs.onRemoved.fire(3, {});
   await vi.waitFor(() => expect(sent).toEqual([{ type: 'QR_CAPTURE_CANCELLED', windowId: 7 }]));

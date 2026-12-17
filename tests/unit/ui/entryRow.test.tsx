@@ -4,6 +4,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import { totp } from '../../../src/core/totp';
 import { updateEntry } from '../../../src/core/tree';
 import type { EntryNode } from '../../../src/core/types';
+import { logger } from '../../../src/logging/logger';
 import { updateSettings } from '../../../src/storage/settings';
 import { Browse } from '../../../src/ui/screens/Browse';
 import { createSmallVault } from '../../fixtures/vaults';
@@ -14,6 +15,19 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+test('現在・次のコード計算の失敗を表示し、入力値を記録しない', async () => {
+  const { vault, ids } = createSmallVault();
+  const { store } = await createUnlockedHarness(vault, { nowMs: 27_000 });
+  store.browse.getState().openFolder(ids.prod, vault);
+  const log = vi.spyOn(logger, 'error').mockImplementation(() => {});
+  vi.spyOn(store.codeCache, 'getCodeForCounter').mockRejectedValue(new Error('private'));
+  render(<Browse store={store} />);
+  expect(await screen.findByText('コード計算失敗')).toBeTruthy();
+  expect(screen.getByText('次のコード計算失敗')).toBeTruthy();
+  expect(log).toHaveBeenCalled();
+  expect(log.mock.calls.flat().map(String).join(' ')).not.toContain('private');
 });
 
 describe('エントリ行・コード表示・リング・コピー・トースト (4.1–4.5)', () => {

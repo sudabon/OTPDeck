@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { totp } from '../../src/core/totp';
 import type { Vault } from '../../src/core/types';
 import { decryptBackup } from '../../src/crypto/backupCrypto';
@@ -33,6 +33,29 @@ test('保存済みの v1 ボールトを解除して RFC 6238 のコードを生
   rawDek.fill(0);
   await checkContent(vault);
 });
+
+test('上限超過の旧版を承認した場合は保存された反復回数のまま解除できる', async () => {
+  // vault-v1.json と同じ DEK を同じパスワード・ソルト、10,000,001 回で包んだ固定値。
+  const legacy = {
+    ...blob,
+    kdf: { ...blob.kdf, iterations: 10_000_001 },
+    wrappedKey: {
+      iv: '6I0d96kpAdKRFAsN',
+      ct: '1b/EnAZPOkQ5SHOiVqM7XxahgPeysGkfVG5X4zDIFHD21RDN6Z/mYXRZ21cLrezY',
+    },
+  };
+  assertVaultBlob(legacy);
+  const confirm = vi.fn(() => true);
+  vi.stubGlobal('confirm', confirm);
+  try {
+    const { vault, rawDek } = await unlockVaultBlob(legacy, password);
+    rawDek.fill(0);
+    expect(confirm).toHaveBeenCalledOnce();
+    await checkContent(vault);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+}, 20_000);
 
 test('保存済みの v1 バックアップを復元して RFC 6238 のコードを生成できる', async () => {
   const result = await decryptBackup(JSON.stringify(backup), password);

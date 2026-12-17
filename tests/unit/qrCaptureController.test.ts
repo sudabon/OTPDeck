@@ -142,13 +142,17 @@ describe('ウィンドウの特定（5.1）', () => {
   });
 
   test('ウィンドウ ID の取得に一度失敗しても undefined を固定せず次回再取得する', async () => {
+    const log = vi.spyOn(logger, 'error').mockImplementation(() => {});
     const getWindowId = vi
       .fn<() => Promise<number | undefined>>()
       .mockRejectedValueOnce(new Error('temporary'))
       .mockResolvedValueOnce(7);
     const { qr, crop, store } = await setup({ getWindowId });
     // 起動時の取得失敗が確定するのを待つ
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await vi.waitFor(() =>
+      expect(log).toHaveBeenCalledWith(expect.objectContaining({ message: 'temporary' })),
+    );
+    log.mockRestore();
     expect(getWindowId).toHaveBeenCalledTimes(1);
     await qr.handleMessage(captured(7), sw);
     expect(crop).toHaveBeenCalledOnce();
@@ -330,13 +334,14 @@ describe('失敗の案内（5.4）', () => {
     const harness = await createUnlockedHarness(vaultWithFolder());
     const failed = failedState(8, 'restricted', Date.now());
     await harness.session.set({ [QR_CAPTURE_KEY]: failed });
+    const getWindowId = vi.fn(async () => 7);
     const qr = createQrCaptureController(harness.store, {
       session: harness.session,
       withLock: fakeLock(),
-      getWindowId: async () => 7,
+      getWindowId,
     });
     qr.connect();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await vi.waitFor(() => expect(getWindowId).toHaveBeenCalledOnce());
     expect(qr.ui.getState().notice).toBeNull();
     expect(harness.session.values[QR_CAPTURE_KEY]).toEqual(failed);
   });

@@ -23,15 +23,17 @@ export function parsePeriodInput(raw: string): number | null {
 }
 
 export function isValidOtpParams(value: unknown): value is OtpParams {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  return invalidOtpField(value) === null;
+}
+
+export function invalidOtpField(value: unknown) {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return 'otp';
   const candidate = value as Partial<OtpParams>;
-  if (typeof candidate.secret !== 'string') return false;
+  if (typeof candidate.secret !== 'string') return 'otp.secret';
   const normalized = normalizeBase32(candidate.secret);
-  return (
-    normalized.ok &&
-    normalized.value.length > 0 &&
-    isValidAlgorithm(candidate.algorithm) &&
-    isValidDigits(candidate.digits) &&
-    isValidPeriod(candidate.period)
-  );
+  if (!normalized.ok || !normalized.value.length) return 'otp.secret';
+  if (!isValidAlgorithm(candidate.algorithm)) return 'otp.algorithm';
+  if (!isValidDigits(candidate.digits)) return 'otp.digits';
+  if (!isValidPeriod(candidate.period)) return 'otp.period';
+  return null;
 }

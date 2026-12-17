@@ -196,7 +196,7 @@ export async function runUndo(
       return { ok: false, code: 'LOCKED' };
     }
     logger.error(error);
-    if (isUnlocked(store)) {
+    if (isUnlocked(store) && store.browse.getState().edit.undo === undo) {
       store.browse.getState().showToast({
         message: EDIT_SAVE_FAILED_MESSAGE,
         tone: 'error',
@@ -212,6 +212,10 @@ export async function runUndo(
     return { ok: false, code: 'LOCKED' };
   }
 
+  // 保存を待つ間に別の編集が完了していたら、その undo と通知を残す。
+  if (store.browse.getState().edit.undo !== undo) {
+    return result.ok ? result : { ok: false, code: 'OUTDATED' };
+  }
   store.browse.getState().clearUndo();
 
   if (!result.ok) {

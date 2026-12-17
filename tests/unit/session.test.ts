@@ -1,4 +1,4 @@
-import { expect, test, vi } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import {
   getDek,
   getLastActivityAt,
@@ -8,7 +8,14 @@ import {
 } from '../../src/storage/session';
 import { fakeLock, fakeStorage } from './fakeStorage';
 
+afterEach(() => vi.unstubAllGlobals());
+
+function installSettings() {
+  vi.stubGlobal('chrome', { storage: { local: fakeStorage() } });
+}
+
 test('一括保存と操作時刻の更新。ロック中の操作は無視する', async () => {
+  installSettings();
   const session = fakeStorage();
   const lock = fakeLock();
   expect(await getDek(session)).toBeNull();
@@ -22,13 +29,15 @@ test('一括保存と操作時刻の更新。ロック中の操作は無視す�
     lastActivityAt: expect.any(Number),
   });
   expect(await getDek(session)).toEqual(raw);
-  session.values.lastActivityAt = 0;
+  const last = Date.now() - 1000;
+  session.values.lastActivityAt = last;
   await recordActivity(session, lock);
-  expect(await getLastActivityAt(session)).toBeGreaterThan(0);
+  expect(await getLastActivityAt(session)).toBeGreaterThan(last);
   expect(session.get).toHaveBeenLastCalledWith('lastActivityAt');
 });
 
 test('削除を待ってから通知し、操作と競合しても再ロックしてもセッションは空', async () => {
+  installSettings();
   const session = fakeStorage();
   const lock = fakeLock();
   await saveSession(new Uint8Array(32), session, lock);
@@ -59,13 +68,15 @@ test('セッションロック待ちの間に無効になった解除処理は�
 });
 
 test('自動ロックの判定前に届いた操作は判定に反映される', async () => {
+  installSettings();
   const session = fakeStorage();
   const lock = fakeLock();
   const notify = vi.fn(async () => {});
-  session.values.lastActivityAt = 0;
+  const last = Date.now() - 1000;
+  session.values.lastActivityAt = last;
   await Promise.all([
     recordActivity(session, lock),
-    lockVault(session, notify, lock, async () => (await getLastActivityAt(session)) === 0),
+    lockVault(session, notify, lock, async () => (await getLastActivityAt(session)) === last),
   ]);
   expect(session.remove).not.toHaveBeenCalled();
   expect(notify).not.toHaveBeenCalled();

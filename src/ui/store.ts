@@ -17,6 +17,7 @@ import {
 import { DEFAULT_KDF_ITERATIONS } from '../crypto/kdf';
 import {
   CorruptedVaultError,
+  KdfLimitError,
   UnsupportedFormatError,
   VaultDataError,
   WrongPasswordError,
@@ -35,12 +36,12 @@ import {
   isOwnSender,
 } from '../messaging/types';
 import { withWebLock, type StorageArea, type StorageListener } from '../storage/adapter';
-import { getDek, lockVault, saveSession } from '../storage/session';
+import { lockVault, resumeSession, saveSession } from '../storage/session';
 import {
   DEFAULT_SETTINGS,
   getCopySettings,
   getSettings,
-  sanitizeSettings,
+  readSettings,
   updateSettings,
   type Settings,
 } from '../storage/settings';
@@ -146,6 +147,7 @@ export interface BrowseState {
   overlayStack: OverlayEntry[];
   pendingLastUsed: Map<NodeId, number>;
   activeImportScreen: ActiveImportScreen;
+  hasImportDraft: boolean;
   manualOpenedAt: NodeId;
   pendingImport: ImportRequest | null;
   pendingImportSeq: number;
@@ -288,6 +290,7 @@ export function createBrowseStore() {
     overlayStack: [],
     pendingLastUsed: new Map<NodeId, number>(),
     activeImportScreen: 'none' as const,
+    hasImportDraft: false,
     manualOpenedAt: ROOT_ID,
     pendingImport: null,
     pendingImportSeq: importSeq,
@@ -569,6 +572,7 @@ export function createBrowseStore() {
     openManualImport(openedAt) {
       set((state) => ({
         activeImportScreen: 'manual',
+        hasImportDraft: false,
         manualOpenedAt: openedAt ?? state.currentFolderId,
         bulkImportResult: null,
       }));
@@ -576,24 +580,28 @@ export function createBrowseStore() {
 
     closeManualImport() {
       set((state) =>
-        state.activeImportScreen === 'manual' ? { activeImportScreen: 'none' } : state,
+        state.activeImportScreen === 'manual'
+          ? { activeImportScreen: 'none', hasImportDraft: false }
+          : state,
       );
     },
 
     openBulkImport(initialResult = null) {
       set({
         activeImportScreen: 'bulk',
+        hasImportDraft: false,
         bulkImportResult: initialResult,
       });
     },
 
     setBulkImportResult(result) {
-      set({ bulkImportResult: result });
+      set({ bulkImportResult: result, hasImportDraft: false });
     },
 
     closeBulkImport() {
       set({
         activeImportScreen: 'none',
+        hasImportDraft: false,
         bulkImportResult: null,
       });
     },
@@ -790,9 +798,18 @@ export function createBrowseStore() {
 export type BrowseStore = ReturnType<typeof createBrowseStore>;
 
 const cleared = { vault: null, dek: null, rev: null };
+const clipboardWarnings = {
+  failed: 'クリップボードの自動消去に失敗しました。',
+  schedule: 'クリップボードの自動消去を予約できませんでした。',
+  invalid:
+    'クリップボードの消去秒数が不正なため、自動消去できません。設定で秒数を入力し直してください。',
+};
 type PanelState = {
   notice: string | null;
   settings: Settings;
+  invalidClipboardDelay: boolean;
+  settingsReadFailed: boolean;
+  clipboardWarning: string | null;
 } & (
   | { status: 'unlocked'; vault: Vault; dek: CryptoKey; rev: number }
   | ({ status: 'loading' | 'setup' | 'locked' | 'unsupported' | 'error' } & typeof cleared)
@@ -814,6 +831,8 @@ function logUnexpectedError(error: unknown) {
 
 export function errorMessage(error: unknown) {
   if (error instanceof WrongPasswordError) return 'パスワードが違います';
+  if (error instanceof KdfLimitError)
+    return '反復回数が上限を超えているため、鍵の導出を中止しました。';
   if (error instanceof VaultDataError) {
     switch (error.stage) {
       case 'decrypt':
@@ -846,6 +865,9 @@ export function createPanelStore({
     ...cleared,
     notice: null,
     settings: DEFAULT_SETTINGS,
+    invalidClipboardDelay: false,
+    settingsReadFailed: false,
+    clipboardWarning: null,
   };
   const listeners = new Set<() => void>();
   const cleanups = new Set<() => void>();
@@ -977,6 +999,11 @@ export function createPanelStore({
     flushing = null;
     clock.getState().stop();
     codeCache.clear();
+    const { pendingImport, bulkImportResult, hasImportDraft } = browse.getState();
+    const notice =
+      pendingImport || bulkImportResult || hasImportDraft
+        ? '保存前の取り込みを破棄しました。サイト側で2段階認証の設定を終えている場合は、QRコードを再表示して登録し直してください。'
+        : null;
     browse.getState().reset();
     if (state.status === 'loading') {
       // 起動処理を無効にした場合も、ボールトの有無に応じた画面に進める。
@@ -984,7 +1011,7 @@ export function createPanelStore({
       return;
     }
     if (state.status !== 'unlocked') return;
-    state = { ...state, status: 'locked', ...cleared, notice: null };
+    state = { ...state, status: 'locked', ...cleared, notice };
     for (const cleanup of cleanups) {
       try {
         cleanup();
@@ -1016,7 +1043,9 @@ export function createPanelStore({
   async function failed(error: unknown) {
     if (state.status === 'unlocked') lockLocal();
     if (error instanceof UnsupportedFormatError) {
+      if (error.cause) logger.error(error);
       publish({ ...state, status: 'unsupported', ...cleared, notice: null });
+      if (error.cause) await lockVault(session, notify, withLock).catch(logUnexpectedError);
     } else {
       logUnexpectedError(error);
       const isCorrupted = error instanceof CorruptedVaultError;
@@ -1030,28 +1059,35 @@ export function createPanelStore({
 
   async function loadSettings() {
     try {
-      const settings = await getSettings(local);
-      publish({ ...state, settings });
+      const { settings } = await local.get('settings');
+      publish({ ...state, ...readSettings(settings), settingsReadFailed: false });
     } catch (error) {
       // 読み取り失敗時は直前の設定（初回は既定値）を維持する。
       logger.error(error);
+      publish({ ...state, settingsReadFailed: true });
     }
   }
 
-  function showClipboardFailure() {
-    const message = 'クリップボードの自動消去に失敗しました。手動で消去してください。';
-    if (state.status === 'unlocked') {
-      if (browse.getState().toast?.message !== message)
-        browse.getState().showToast({ message, tone: 'error', durationMs: 5000 });
-    } else if (state.status !== 'loading' && !state.notice?.includes(message)) {
-      publish({ ...state, notice: [state.notice, message].filter(Boolean).join(' ') });
-    }
+  function syncClipboardWarning(value: unknown) {
+    const reason =
+      value === true ? 'failed' : value === 'schedule' || value === 'invalid' ? value : null;
+    const clipboardWarning = reason ? clipboardWarnings[reason] + '手動で消去してください。' : null;
+    if (state.clipboardWarning !== clipboardWarning) publish({ ...state, clipboardWarning });
   }
 
-  function consumeClipboardFailure() {
-    if (state.status === 'loading') return;
-    showClipboardFailure();
-    void session.remove(['clipboardClearFailed']).catch(logger.error);
+  async function reportClipboardFailure(reason: 'schedule' | 'invalid') {
+    syncClipboardWarning(reason);
+    await session.set({ clipboardClearFailed: reason }).catch(logger.error);
+  }
+
+  async function dismissClipboardWarning() {
+    const current = state.clipboardWarning;
+    try {
+      await session.remove(['clipboardClearFailed']);
+      if (state.clipboardWarning === current) syncClipboardWarning(null);
+    } catch (error) {
+      logger.error(error);
+    }
   }
 
   // 起動・他のパネルの解除・新規作成時に保存済みの状態と同期する。
@@ -1067,7 +1103,7 @@ export function createPanelStore({
         publish({ ...state, status: 'setup', ...cleared, notice });
         return;
       }
-      const raw = await getDek(session);
+      const raw = await resumeSession(session, local, withLock, notify);
       try {
         if (start !== generation) return;
         if (!raw) {
@@ -1087,7 +1123,7 @@ export function createPanelStore({
       .then(async () => {
         if (start !== generation) return;
         const pending = await session.get('clipboardClearFailed').catch(logger.error);
-        if (pending?.clipboardClearFailed === true) consumeClipboardFailure();
+        if (pending?.clipboardClearFailed) syncClipboardWarning(pending.clipboardClearFailed);
       });
   }
 
@@ -1112,7 +1148,7 @@ export function createPanelStore({
         }, 0);
       }
     }).catch((error) => {
-      if (error instanceof UnsupportedFormatError) failed(error);
+      if (error instanceof UnsupportedFormatError) return failed(error);
       else throw error;
     });
   }
@@ -1122,7 +1158,17 @@ export function createPanelStore({
     creating = true;
     try {
       await repo.createInitial(password);
-      if (start === generation) await unlock(password);
+      if (start === generation) {
+        try {
+          await unlock(password);
+        } catch (error) {
+          logUnexpectedError(error);
+          await initialize(
+            'ボールトは作成済みです。ロック解除に失敗したため、もう一度解除してください。',
+          );
+          return;
+        }
+      }
       if (start !== generation) await initialize();
     } catch (error) {
       if (error instanceof AlreadyExistsError) await initialize(existing);
@@ -1143,7 +1189,7 @@ export function createPanelStore({
         if (isFromExtensionPage(sender)) lockLocal();
         return;
       case 'CLIPBOARD_CLEAR_FAILED':
-        if (isFromOffscreen(sender)) showClipboardFailure();
+        if (isFromOffscreen(sender)) syncClipboardWarning(true);
         return;
       case 'ACTIVITY':
       case 'START_QR_CAPTURE':
@@ -1163,7 +1209,7 @@ export function createPanelStore({
 
   function connect() {
     const onSession: StorageListener = ({ dek, clipboardClearFailed }) => {
-      if (clipboardClearFailed?.newValue === true) consumeClipboardFailure();
+      if (clipboardClearFailed) syncClipboardWarning(clipboardClearFailed.newValue);
       if (!dek) return;
       if (dek.newValue === undefined) lockLocal();
       else if (state.status === 'locked' || state.status === 'loading')
@@ -1171,7 +1217,7 @@ export function createPanelStore({
     };
     const onLocal: StorageListener = ({ vault, settings }) => {
       if (settings) {
-        publish({ ...state, settings: sanitizeSettings(settings.newValue) });
+        publish({ ...state, ...readSettings(settings.newValue), settingsReadFailed: false });
       }
       if (vault && !creating && state.status === 'setup') void initialize(existing);
     };
@@ -1196,6 +1242,9 @@ export function createPanelStore({
     unlock,
     verifyPassword,
     getSettings: () => getCopySettings(local),
+    loadSettings,
+    reportClipboardFailure,
+    dismissClipboardWarning,
     saveSetting,
     printJobs,
     iterations,

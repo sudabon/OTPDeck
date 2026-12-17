@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { totp } from '../../../src/core/totp';
-import { trash } from '../../../src/core/tree';
+import { trash, updateEntry } from '../../../src/core/tree';
 import type { EntryNode } from '../../../src/core/types';
 import { Panel } from '../../../src/ui/screens/Panel';
 import { createSmallVault } from '../../fixtures/vaults';
@@ -12,6 +12,47 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+test('保存中の編集ダイアログは Esc や閉じるボタンで閉じない', async () => {
+  const { vault, ids } = createSmallVault();
+  const { store, setupUser, local } = await createUnlockedHarness(vault);
+  const user = setupUser();
+  render(<Panel store={store} />);
+  await user.click(screen.getByTestId(`row-menu-button-${ids.personal}`));
+  await user.click(screen.getByRole('menuitem', { name: '詳細を編集' }));
+  const dialog = within(screen.getByTestId('entry-edit-dialog'));
+  let finish!: () => void;
+  local.set.mockReturnValueOnce(
+    new Promise<void>((resolve) => {
+      finish = resolve;
+    }),
+  );
+  await user.click(dialog.getByRole('button', { name: '保存' }));
+  expect(dialog.getByRole('button', { name: '閉じる' })).toHaveProperty('disabled', true);
+  await user.keyboard('{Escape}');
+  expect(screen.getByTestId('entry-edit-dialog')).toBeTruthy();
+  await act(async () => finish());
+  await waitFor(() => expect(screen.queryByTestId('entry-edit-dialog')).toBeNull());
+});
+
+test('別の操作で更新されたシークレットに古い周期を上書きしない', async () => {
+  const { vault, ids } = createSmallVault();
+  const { store, setupUser } = await createUnlockedHarness(vault);
+  const user = setupUser();
+  render(<Panel store={store} />);
+  await user.click(screen.getByTestId(`row-menu-button-${ids.personal}`));
+  await user.click(screen.getByRole('menuitem', { name: '詳細を編集' }));
+  await act(async () => {
+    await store.repo.mutate((v) =>
+      updateEntry(v, ids.personal, {
+        otp: { secret: 'GEZDGNBVGY3TQOJQ', algorithm: 'SHA256', digits: 6, period: 60 },
+      }),
+    );
+  });
+  expect(screen.getByRole('alert').textContent).toContain('開き直してください');
+  expect(screen.getByRole('button', { name: '保存' })).toHaveProperty('disabled', true);
+  expect(store.getSnapshot().vault?.nodes[ids.personal]).toMatchObject({ otp: { period: 60 } });
 });
 
 describe('エントリ詳細の編集 (5.1–5.4)', () => {

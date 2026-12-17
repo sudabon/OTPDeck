@@ -1,6 +1,9 @@
 import { fromBase64, toBase64 } from '../crypto/base64';
+import { logger } from '../logging/logger';
 import { broadcast } from '../messaging/types';
 import { withWebLock, type StorageArea, type WithLock } from './adapter';
+import { shouldAutoLock } from './autoLock';
+import { getSettings } from './settings';
 
 // ACTIVITY の読み書きの途中でロックして lastActivityAt だけが復活するのを防ぐ。
 const SESSION_LOCK = 'totp-tree-session';
@@ -29,13 +32,56 @@ export function saveSession(
   });
 }
 
+async function clearSession(session: StorageArea, notify: typeof broadcast) {
+  await session.remove(['dek', 'lastActivityAt']);
+  await notify({ type: 'VAULT_LOCKED' });
+}
+
+// 判定に失敗した場合も、期限が不明なセッションを延長・再開しない。
+export async function sessionStatus(session: StorageArea, local?: StorageArea) {
+  try {
+    const last = await getLastActivityAt(session);
+    if (last === null) return 'missing';
+    const settings = await getSettings(local);
+    return shouldAutoLock(Date.now(), last, settings) ? 'expired' : 'active';
+  } catch (error) {
+    logger.error(error);
+    return 'expired';
+  }
+}
+
+export function resumeSession(
+  session: StorageArea,
+  local: StorageArea,
+  withLock: WithLock,
+  notify: typeof broadcast,
+) {
+  return withLock(SESSION_LOCK, async () => {
+    const { dek } = await session.get('dek');
+    if (dek === undefined) return null;
+    if (typeof dek === 'string' && (await sessionStatus(session, local)) === 'active') {
+      try {
+        const raw = fromBase64(dek);
+        if (raw.length === 32) return raw;
+        raw.fill(0);
+      } catch {
+        logger.error('Invalid session key encoding');
+      }
+    }
+    await clearSession(session, notify);
+    return null;
+  });
+}
+
 export function recordActivity(
   session: StorageArea = chrome.storage.session,
   withLock: WithLock = withWebLock,
 ) {
   return withLock(SESSION_LOCK, async () => {
-    if ((await getLastActivityAt(session)) !== null)
-      await session.set({ lastActivityAt: Date.now() });
+    const status = await sessionStatus(session);
+    if (status === 'missing') return;
+    if (status === 'expired') return clearSession(session, broadcast);
+    await session.set({ lastActivityAt: Date.now() });
   });
 }
 
@@ -47,7 +93,6 @@ export function lockVault(
 ) {
   return withLock(SESSION_LOCK, async () => {
     if (!(await shouldLock())) return;
-    await session.remove(['dek', 'lastActivityAt']);
-    await notify({ type: 'VAULT_LOCKED' });
+    await clearSession(session, notify);
   });
 }

@@ -21,6 +21,19 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+test.each(['pointerdown', 'keydown', 'wheel'])(
+  'ブラウズ中の %s を ACTIVITY として通知し、ロック後は停止する',
+  async (type) => {
+    const { store, notify } = await createUnlockedHarness();
+    render(<Panel store={store} />);
+    fireEvent(screen.getByRole('searchbox'), new Event(type, { bubbles: true }));
+    expect(notify).toHaveBeenCalledExactlyOnceWith({ type: 'ACTIVITY' });
+    act(() => store.lockLocal());
+    fireEvent(window, new Event(type));
+    expect(notify).toHaveBeenCalledOnce();
+  },
+);
+
 describe('ブラウズ画面・ドリルダウン・ヘッダー・パンくず・最近使った (3.1–3.7)', () => {
   test('3.1 ロック解除直後はホームの一覧・パンくず「ホーム」だけ・空の検索欄から始まる', async () => {
     const { vault } = createSmallVault();
@@ -299,7 +312,11 @@ describe('ブラウズ画面・ドリルダウン・ヘッダー・パンくず�
     await user.click(screen.getByRole('button', { name: '省略された階層を表示' }));
     expect(store.browse.getState().overlayStack.map((o) => o.id)).toEqual(['breadcrumb-overflow']);
     const menu = screen.getByRole('menu', { name: '省略された階層' });
-    await user.click(within(menu).getByRole('menuitem', { name: 'サービスA' }));
+    within(menu).getByRole('menuitem', { name: 'サービスA' }).focus();
+    await user.keyboard('{Escape}');
+    expect(document.activeElement).toBe(buttons[1]);
+    await user.click(buttons[1]!);
+    await user.click(screen.getByRole('menuitem', { name: 'サービスA' }));
 
     expect(store.browse.getState().currentFolderId).toBe(ids.serviceA);
     expect(store.browse.getState().overlayStack).toEqual([]);

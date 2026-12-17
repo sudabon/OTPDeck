@@ -121,7 +121,10 @@ test.describe('自動消去の失敗', () => {
     await expect.poll(pending).toBe(true);
     const reopened = await context.newPage();
     await reopened.goto(url);
-    await expect(reopened.getByTestId('toast')).toContainText('手動で消去してください');
+    await expect(reopened.getByRole('alert')).toContainText('手動で消去してください');
+    expect(await pending()).toBe(true);
+    await reopened.getByRole('button', { name: '自動消去の警告を閉じる' }).click();
+    await expect(reopened.getByRole('alert')).toHaveCount(0);
     await expect.poll(pending).toBeUndefined();
   });
 });

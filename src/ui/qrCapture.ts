@@ -290,7 +290,7 @@ export function createQrCaptureController(store: PanelStore, deps: QrCaptureDeps
     endWaiting(null);
     const own = await windowId();
     if (own === undefined) return;
-    await send({ type: 'CANCEL_QR_CAPTURE', windowId: own }).catch(() => {});
+    await send({ type: 'CANCEL_QR_CAPTURE', windowId: own }).catch(logger.error);
   }
 
   function dismissNotice() {

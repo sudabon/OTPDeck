@@ -130,6 +130,19 @@ describe('editActions (2.3, 2.4)', () => {
     expect(store.browse.getState().toast?.action).toBeUndefined();
   });
 
+  test('元に戻す処理の完了前に作られた別の undo と通知を消さない', async () => {
+    const { store } = createFakeStore(buildSampleVault());
+    await runEdit(store, 'rename', (v) => rename(v, 'id-3', 'ops'));
+    const pending = runUndo(store);
+    const browse = store.browse.getState();
+    const newer = { ...browse.edit.undo!, kind: 'move' } as const;
+    browse.setUndo(newer);
+    browse.showToast({ message: '移動しました' });
+    expect((await pending).ok).toBe(true);
+    expect(store.browse.getState().edit.undo).toBe(newer);
+    expect(store.browse.getState().toast?.message).toBe('移動しました');
+  });
+
   test('同じ操作の元に戻すを連打しても保存は一度で成功通知が残る', async () => {
     const { store } = createFakeStore(buildSampleVault());
     await runEdit(store, 'rename', (v) => rename(v, 'id-3', 'ops'));

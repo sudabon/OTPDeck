@@ -89,6 +89,26 @@ test('初期化、競合時の案内、既存セッションでの起動、ロ�
   expect(d.getSnapshot().status).toBe('unsupported');
 });
 
+test.each(['expired', 'future', 'missing', 'bad-dek'])(
+  '無効なセッションで再開しない (%s)',
+  async (reason) => {
+    const { panel, session, local, notify } = fixture();
+    await panel().setup(password);
+    await local.set({ settings: { autoLockMinutes: 1 } });
+    if (reason === 'expired') session.values.lastActivityAt = Date.now() - 60_000;
+    if (reason === 'future') session.values.lastActivityAt = Date.now() + 60_000;
+    if (reason === 'missing') delete session.values.lastActivityAt;
+    if (reason === 'bad-dek') session.values.dek = '!';
+    const b = panel();
+    await b.initialize();
+    expect(b.getSnapshot()).toMatchObject({ status: 'locked', dek: null, vault: null });
+    expect(session.values).toEqual({});
+    expect(notify).toHaveBeenCalledWith({ type: 'VAULT_LOCKED' });
+    await b.unlock(password);
+    expect(b.getSnapshot().status).toBe('unlocked');
+  },
+);
+
 test('誤パスワードと破損では DEK を保存しない', async () => {
   const { panel, session, local } = fixture();
   const a = panel();
@@ -133,9 +153,15 @@ test('2画面で作成、変更、DEK の削除と再設定に追従する', asy
   await vi.waitFor(() => expect(b.getSnapshot().status).toBe('unlocked'));
   await a.repo.mutate((v) => createFolder(v, ROOT_ID, 'folder'));
   await vi.waitFor(() => expect(b.getSnapshot().vault).toEqual(a.getSnapshot().vault));
+  const dek = b.getSnapshot().dek;
+  await a.repo.changePassword(password, 'replacement');
+  await vi.waitFor(() => expect(b.getSnapshot().rev).toEqual(a.getSnapshot().rev));
+  expect(b.getSnapshot().status).toBe('unlocked');
+  expect(b.getSnapshot().dek).toBe(dek);
+  expect(await b.verifyPassword('replacement')).toBe(true);
   await a.lockNow();
   expect(b.getSnapshot().status).toBe('locked');
-  await a.unlock(password);
+  await a.unlock('replacement');
   await vi.waitFor(() => expect(b.getSnapshot().status).toBe('unlocked'));
   disconnect();
 });
@@ -168,17 +194,16 @@ test('自拡張のオフスクリーン文書からだけクリップボード�
   const url = origin + '/offscreen.html#s=5';
   send('other', url);
   send('self', origin + '/offscreen.html.txt');
-  expect(store.browse.getState().toast).toBeNull();
+  expect(store.getSnapshot().clipboardWarning).toBeNull();
   send('self', url);
-  expect(store.browse.getState().toast?.message).toContain('自動消去に失敗');
+  expect(store.getSnapshot().clipboardWarning).toContain('自動消去に失敗');
   await store.lockNow();
-  send('self', url);
-  expect(store.getSnapshot().notice).toContain('自動消去に失敗');
+  expect(store.getSnapshot().clipboardWarning).toContain('自動消去に失敗');
   disconnect();
 });
 
 test.each([true, false])(
-  '閉じていた間の消去失敗を次回起動時に一度だけ表示する（ロック中 %s）',
+  '閉じていた間の消去失敗を明示的に閉じるまで表示する（ロック中 %s）',
   async (locked) => {
     const { panel, session } = fixture();
     const first = panel();
@@ -187,13 +212,17 @@ test.each([true, false])(
     await session.set({ clipboardClearFailed: true });
     const next = panel();
     await next.initialize();
-    const warning = (store: typeof next) =>
-      locked ? store.getSnapshot().notice : store.browse.getState().toast?.message;
+    const warning = (store: typeof next) => store.getSnapshot().clipboardWarning;
     expect(warning(next)).toContain('自動消去に失敗');
-    expect(session.values.clipboardClearFailed).toBeUndefined();
+    expect(session.values.clipboardClearFailed).toBe(true);
+    next.connect();
     const last = panel();
     await last.initialize();
-    expect(warning(last)).toBeFalsy();
+    expect(warning(last)).toContain('自動消去に失敗');
+    await last.dismissClipboardWarning();
+    expect(warning(last)).toBeNull();
+    expect(warning(next)).toBeNull();
+    expect(session.values.clipboardClearFailed).toBeUndefined();
   },
 );
 
@@ -210,6 +239,32 @@ test('起動時の読み込み中にロックが届いても loading に残ら�
   await starting;
   await vi.waitFor(() => expect(b.getSnapshot().status).toBe('locked'), { timeout: 200 });
   expect(b.getSnapshot().dek).toBeNull();
+});
+
+test('作成後の解除だけが失敗した場合は再作成を求めない', async () => {
+  const { panel, session, local } = fixture();
+  const store = panel();
+  session.set.mockRejectedValueOnce(new Error('session unavailable'));
+  await store.setup(password);
+  expect(store.getSnapshot().status).toBe('locked');
+  expect(store.getSnapshot().notice).toContain('作成済み');
+  await store.unlock(password);
+  expect(store.getSnapshot().status).toBe('unlocked');
+  expect(local.set).toHaveBeenCalledOnce();
+});
+
+test('設定読み込み失敗を知らせ、再読込で復帰する', async () => {
+  const { panel, local } = fixture();
+  const store = panel();
+  local.get.mockRejectedValueOnce(new Error('settings unavailable'));
+  await store.initialize();
+  expect(store.getSnapshot().settingsReadFailed).toBe(true);
+  await local.set({ settings: { autoLockMinutes: 7 } });
+  await store.loadSettings();
+  expect(store.getSnapshot()).toMatchObject({
+    settingsReadFailed: false,
+    settings: { autoLockMinutes: 7 },
+  });
 });
 
 test('セットアップの保存とロックが重なった場合は解除せず既存のボールトを残す', async () => {
@@ -269,12 +324,13 @@ test('パスワード解除の途中でロックされた場合、DEK を sessio
     sessionLockAcquired = resolve;
   });
 
+  let holdSession = false;
   const b = createPanelStore({
     local,
     session,
     iterations: 1000,
     withLock: (name, fn) => {
-      if (name === 'totp-tree-session') {
+      if (holdSession && name === 'totp-tree-session') {
         return baseLock(name, async () => {
           sessionLockAcquired();
           await sessionLockHeld;
@@ -287,6 +343,7 @@ test('パスワード解除の途中でロックされた場合、DEK を sessio
   await b.initialize();
   expect(b.getSnapshot().status).toBe('locked');
 
+  holdSession = true;
   const unlocking = b.unlock(password);
   await waitingForSessionLock;
   b.lockLocal();

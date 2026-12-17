@@ -26,6 +26,7 @@ import {
   ROOT_ID,
   type Algorithm,
   type EntryNode,
+  type FolderNode,
   type NodeId,
   type OtpParams,
 } from '../../core/types';
@@ -40,6 +41,15 @@ export const IMPORT_DIALOG_OVERLAY_ID = 'import-dialog';
 
 const EMPTY_PATH: readonly string[] = [];
 const NOOP = () => {};
+
+// 既定値・ピッカーで選んだ ID は、他のウィンドウで削除されても名前で引き直さない。
+function resolveFolder(input: FolderChoice, candidates: FolderNode[]): FolderChoice {
+  if (input.kind !== 'new') return input;
+  const name = input.name.trim();
+  if (!name) return { kind: 'none' };
+  const match = findMatchingFolder(candidates, name);
+  return match ? { kind: 'existing', id: match.id, name: match.name } : { kind: 'new', name };
+}
 
 export interface ImportDialogProps {
   store: PanelStore;
@@ -91,12 +101,8 @@ export function ImportDialog({ store, request }: ImportDialogProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [request]);
 
-  const [serviceInput, setServiceInput] = useState(
-    initialData.defaults.service.kind === 'none' ? '' : initialData.defaults.service.name,
-  );
-  const [envInput, setEnvInput] = useState(
-    initialData.defaults.env.kind === 'none' ? '' : initialData.defaults.env.name,
-  );
+  const [serviceInput, setServiceInput] = useState(initialData.defaults.service);
+  const [envInput, setEnvInput] = useState(initialData.defaults.env);
   const [deepFolderId, setDeepFolderId] = useState<NodeId | null>(
     initialData.defaults.deepFolderId,
   );
@@ -112,10 +118,12 @@ export function ImportDialog({ store, request }: ImportDialogProps) {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const submitting = useRef(false);
 
   const duplicate = initialData.duplicate;
 
   const handleCancel = useCallback(() => {
+    if (submitting.current) return false;
     tempCodeCache.clear();
     store.browse.getState().clearPendingImport();
   }, [store, tempCodeCache]);
@@ -165,18 +173,10 @@ export function ImportDialog({ store, request }: ImportDialogProps) {
   );
 
   const serviceCandidates = useMemo(() => (vault ? listRootFolders(vault) : []), [vault]);
-  const trimmedService = serviceInput.trim();
-  const matchedService = useMemo(
-    () => (trimmedService ? findMatchingFolder(serviceCandidates, trimmedService) : undefined),
-    [serviceCandidates, trimmedService],
+  const serviceChoice = useMemo(
+    () => resolveFolder(serviceInput, serviceCandidates),
+    [serviceInput, serviceCandidates],
   );
-
-  const serviceChoice: FolderChoice = useMemo(() => {
-    if (trimmedService.length === 0) return { kind: 'none' };
-    if (matchedService)
-      return { kind: 'existing', id: matchedService.id, name: matchedService.name };
-    return { kind: 'new', name: trimmedService };
-  }, [trimmedService, matchedService]);
 
   const envDisabled = serviceChoice.kind === 'none';
   const envCandidates = useMemo(
@@ -184,17 +184,10 @@ export function ImportDialog({ store, request }: ImportDialogProps) {
       vault && serviceChoice.kind === 'existing' ? listChildFolders(vault, serviceChoice.id) : [],
     [vault, serviceChoice],
   );
-  const trimmedEnv = envInput.trim();
-  const matchedEnv = useMemo(
-    () => (!envDisabled && trimmedEnv ? findMatchingFolder(envCandidates, trimmedEnv) : undefined),
-    [envDisabled, envCandidates, trimmedEnv],
+  const envChoice = useMemo<FolderChoice>(
+    () => (envDisabled ? { kind: 'none' } : resolveFolder(envInput, envCandidates)),
+    [envDisabled, envInput, envCandidates],
   );
-
-  const envChoice: FolderChoice = useMemo(() => {
-    if (envDisabled || trimmedEnv.length === 0) return { kind: 'none' };
-    if (matchedEnv) return { kind: 'existing', id: matchedEnv.id, name: matchedEnv.name };
-    return { kind: 'new', name: trimmedEnv };
-  }, [envDisabled, trimmedEnv, matchedEnv]);
 
   if (!vault) return null;
 
@@ -234,8 +227,8 @@ export function ImportDialog({ store, request }: ImportDialogProps) {
     setSaveError(null);
     if (folderId === ROOT_ID) {
       setDeepFolderId(null);
-      setServiceInput('');
-      setEnvInput('');
+      setServiceInput({ kind: 'none' });
+      setEnvInput({ kind: 'none' });
       return;
     }
 
@@ -245,13 +238,14 @@ export function ImportDialog({ store, request }: ImportDialogProps) {
 
     if (depth === 1) {
       setDeepFolderId(null);
-      setServiceInput(node.name);
-      setEnvInput('');
+      setServiceInput({ kind: 'existing', id: node.id, name: node.name });
+      setEnvInput({ kind: 'none' });
     } else if (depth === 2) {
       const parent = node.parentId ? vault.nodes[node.parentId] : undefined;
+      if (parent?.kind !== 'folder') return;
       setDeepFolderId(null);
-      setServiceInput(parent?.name ?? '');
-      setEnvInput(node.name);
+      setServiceInput({ kind: 'existing', id: parent.id, name: parent.name });
+      setEnvInput({ kind: 'existing', id: node.id, name: node.name });
     } else if (depth >= 3) {
       setDeepFolderId(folderId);
     }
@@ -259,8 +253,9 @@ export function ImportDialog({ store, request }: ImportDialogProps) {
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!canSave) return;
+    if (!canSave || submitting.current) return;
 
+    submitting.current = true;
     setSaving(true);
     setSaveError(null);
     try {
@@ -285,6 +280,7 @@ export function ImportDialog({ store, request }: ImportDialogProps) {
         return { ok: true, value: applied.value.vault };
       });
 
+      if (store.browse.getState().pendingImport !== request) return;
       if (!result.ok) {
         if (result.error.code === 'NOT_FOUND') {
           setSaveError(TARGET_NOT_FOUND_MESSAGE);
@@ -307,6 +303,7 @@ export function ImportDialog({ store, request }: ImportDialogProps) {
       logger.error(error);
       setSaveError('保存に失敗しました。もう一度お試しください');
     } finally {
+      submitting.current = false;
       setSaving(false);
     }
   };
@@ -317,12 +314,17 @@ export function ImportDialog({ store, request }: ImportDialogProps) {
         <div className={styles.dialog}>
           <header className={styles.header}>
             <h2 className={styles.title}>アカウントを取り込む</h2>
-            <IconButton label="閉じる" className="modalClose" onClick={handleCancel}>
+            <IconButton
+              label="閉じる"
+              className="modalClose"
+              onClick={handleCancel}
+              disabled={saving}
+            >
               ×
             </IconButton>
           </header>
 
-          <form className={styles.form} onSubmit={handleSubmit}>
+          <form className={styles.form} onSubmit={handleSubmit} inert={saving}>
             <div className={styles.codeCard} data-testid="import-code-preview">
               <div className={styles.codeMeta}>
                 <span className={styles.codeLabel}>現在のコード</span>
@@ -400,10 +402,12 @@ export function ImportDialog({ store, request }: ImportDialogProps) {
                     type="text"
                     list={serviceListId}
                     className={styles.input}
-                    value={serviceInput}
+                    value={serviceInput.kind === 'none' ? '' : serviceInput.name}
                     placeholder={`${serviceLabel}（空の場合はルート）`}
                     onChange={(event) => {
-                      setServiceInput(event.target.value);
+                      setServiceInput({ kind: 'new', name: event.target.value });
+                      if (envInput.kind === 'existing')
+                        setEnvInput({ kind: 'new', name: envInput.name });
                       setSaveError(null);
                     }}
                   />
@@ -430,11 +434,11 @@ export function ImportDialog({ store, request }: ImportDialogProps) {
                     type="text"
                     list={envListId}
                     className={styles.input}
-                    value={envDisabled ? '' : envInput}
+                    value={envDisabled || envInput.kind === 'none' ? '' : envInput.name}
                     disabled={envDisabled}
                     placeholder={`${envLabel}（省略可）`}
                     onChange={(event) => {
-                      setEnvInput(event.target.value);
+                      setEnvInput({ kind: 'new', name: event.target.value });
                       setSaveError(null);
                     }}
                   />

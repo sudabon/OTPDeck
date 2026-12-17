@@ -70,6 +70,7 @@ export function ManualInput({
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
     if (!canProceed) return;
+    browse.setState({ hasImportDraft: false });
 
     if (classification.kind === 'uri') {
       const { parsed } = classification;
@@ -134,6 +135,7 @@ export function ManualInput({
           placeholder="otpauth://totp/... または JBSWY3DPEHPK3PXP"
           onChange={(event) => {
             setText(event.target.value);
+            browse.setState({ hasImportDraft: !!event.target.value.trim() });
             if (qrFeedback) onClearQrFeedback();
           }}
         />

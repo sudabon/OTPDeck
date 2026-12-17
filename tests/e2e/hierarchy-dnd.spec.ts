@@ -176,6 +176,7 @@ test.describe('DnD 並べ替え・別階層移動・無効ドロップ先・自�
     const adminId = await getRowIdByName(panel, 'admin');
 
     // 6.5 (a) 800ms 未満（300ms）留まって離れてもフォルダは開かない
+    await panel.clock.install();
     const adminHandle = (await panel.getByTestId(`drag-handle-${adminId}`).boundingBox())!;
     const svcABox = (await panel.getByTestId(`folder-row-${serviceAId}`).boundingBox())!;
     await panel.mouse.move(
@@ -191,7 +192,7 @@ test.describe('DnD 並べ替え・別階層移動・無効ドロップ先・自�
     await panel.mouse.move(svcABox.x + svcABox.width / 2, svcABox.y + svcABox.height / 2, {
       steps: 5,
     });
-    await panel.waitForTimeout(300);
+    await panel.clock.fastForward(300);
     // まだホームのまま
     await expect(panel.getByTestId(`folder-row-${serviceBId}`)).toBeVisible();
 
@@ -240,7 +241,7 @@ test.describe('DnD 並べ替え・別階層移動・無効ドロップ先・自�
     // 無効マーク・ツールチップ確認 + 900ms 留まっても開かない
     await expect(panel.getByTestId(`folder-row-${sub1Id}`)).toHaveAttribute('data-invalid', 'true');
     await expect(panel.getByTestId('invalid-drop-tooltip')).toHaveText('階層の上限(3段)を超えます');
-    await panel.waitForTimeout(950);
+    await panel.clock.fastForward(950);
     await expect(panel.getByTestId(`folder-row-${sub1Id}`)).toBeVisible();
 
     // 離しても移動されず rev が変わらない

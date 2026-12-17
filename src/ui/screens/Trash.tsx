@@ -71,6 +71,7 @@ export function Trash({ store, onBack }: TrashProps) {
         store,
         'emptyTrash',
         (v) => {
+          // 確認後に別ウィンドウでゴミ箱へ移した項目や、復元された項目は完全削除しない。
           const remaining = action.ids.filter((id) => v.nodes[id]?.deletedAt !== undefined);
           if (remaining.length === 0) return { ok: false, error: { code: 'NOT_FOUND' } };
           return purge(v, remaining);

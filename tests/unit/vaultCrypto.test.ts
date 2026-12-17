@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { addEntry, createEmptyVault, createFolder } from '../../src/core/tree';
 import { ROOT_ID } from '../../src/core/types';
 import { toBase64, fromBase64 } from '../../src/crypto/base64';
@@ -7,6 +7,7 @@ import { encryptBackup } from '../../src/crypto/backupCrypto';
 import { errorMessage } from '../../src/ui/store';
 import {
   CorruptedVaultError,
+  KdfLimitError,
   UnsupportedFormatError,
   VaultDataError,
   WrongPasswordError,
@@ -16,6 +17,7 @@ import {
   encryptVaultData,
   rewrapDek,
   unlockVaultBlob,
+  verifyVaultPassword,
 } from '../../src/crypto/vaultCrypto';
 
 const password = 'test-vault-passphrase';
@@ -34,6 +36,26 @@ test('新規ボールトとバックアップは同じ反復回数の上限を�
   const iterations = 10_000_001;
   await expect(createVaultBlob(password, vault, iterations)).rejects.toThrow(RangeError);
   await expect(encryptBackup(vault, password, { iterations })).rejects.toThrow(RangeError);
+});
+
+test('上限超過の旧版ボールトは明示的な同意なしに鍵を導出しない', async () => {
+  const blob = await create();
+  const confirm = vi.fn(() => false);
+  vi.stubGlobal('confirm', confirm);
+  const derive = vi.spyOn(crypto.subtle, 'deriveKey');
+  try {
+    blob.kdf.iterations = 10_000_001;
+    await expect(unlockVaultBlob(blob, password)).rejects.toBeInstanceOf(KdfLimitError);
+    await expect(verifyVaultPassword(blob, password)).rejects.toBeInstanceOf(KdfLimitError);
+    await expect(rewrapDek(blob, password, 'next')).rejects.toBeInstanceOf(KdfLimitError);
+    expect(derive).not.toHaveBeenCalled();
+    expect(confirm).toHaveBeenCalledTimes(3);
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('10000001'));
+    expect(JSON.stringify(confirm.mock.calls)).not.toContain(password);
+  } finally {
+    derive.mockRestore();
+    vi.unstubAllGlobals();
+  }
 });
 
 test('復号、JSON、スキーマの失敗を区別し、平文を例外に残さない', async () => {
@@ -67,7 +89,11 @@ test('復号、JSON、スキーマの失敗を区別し、平文を例外に残�
       message: expect.stringContaining(stage),
     });
     expect(String(error)).not.toContain('private-account');
-    expect(error).not.toHaveProperty('cause');
+    if (stage === 'schema') {
+      expect(error).toHaveProperty('cause', { code: 'INVALID_FIELD', field: 'schemaVersion' });
+    } else {
+      expect(error).not.toHaveProperty('cause');
+    }
     messages.add(errorMessage(error));
   }
   expect(messages.size).toBe(3);
@@ -87,7 +113,20 @@ test('復号したボールト内の不正な OTP を破損として扱う', asy
   if (!data.ok || data.value.nodes.entry?.kind !== 'entry') throw new Error();
   data.value.nodes.entry.otp.period = 0;
   const blob = await createVaultBlob(password, data.value, 1000);
-  await expect(unlockVaultBlob(blob, password)).rejects.toBeInstanceOf(CorruptedVaultError);
+  await expect(unlockVaultBlob(blob, password)).rejects.toMatchObject({
+    name: 'VaultDataError',
+    stage: 'schema',
+    cause: { code: 'INVALID_FIELD', field: 'otp.period' },
+  });
+});
+
+test('新しい内部スキーマは未対応の形式として区別する', async () => {
+  const blob = await createVaultBlob(
+    password,
+    Object.assign(createEmptyVault(), { schemaVersion: 2 }),
+    1000,
+  );
+  await expect(unlockVaultBlob(blob, password)).rejects.toBeInstanceOf(UnsupportedFormatError);
 });
 
 test('保存形式とロック解除、ボールトごとの乱数', async () => {
@@ -128,6 +167,17 @@ test('誤ったパスワードと未対応の形式を拒否する', async () =>
     );
   }
 });
+
+test.each(['ct', 'iv'] as const)(
+  '不正な Base64 の %s はパスワード違いと区別する',
+  async (field) => {
+    for (const part of ['data', 'wrappedKey'] as const) {
+      const blob = await create();
+      blob[part][field] = '!!!!';
+      await expect(unlockVaultBlob(blob, password)).rejects.toBeInstanceOf(CorruptedVaultError);
+    }
+  },
+);
 
 test.each(['ct', 'iv'] as const)('data と wrappedKey の %s の改ざんを検出する', async (field) => {
   for (const part of ['data', 'wrappedKey'] as const) {

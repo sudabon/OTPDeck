@@ -1,6 +1,6 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { createEmptyVault, createFolder, addEntry } from '../../src/core/tree';
-import { encryptBackup, decryptBackup } from '../../src/crypto/backupCrypto';
+import { encryptBackup, decryptBackup, readBackupForRestore } from '../../src/crypto/backupCrypto';
 import { deriveKek } from '../../src/crypto/kdf';
 import { fromBase64, toBase64 } from '../../src/crypto/base64';
 const secret = 'JBSWY3DPEHPK3PXP';
@@ -85,6 +85,38 @@ test('形式検証', async () => {
   ])
     expect(await read({ ...a, ...patch })).toEqual(fail);
 });
+test('復元時はボールトの新しい内部スキーマと破損を区別する', async () => {
+  const blob = await seal(Object.assign(structuredClone(vault), { schemaVersion: 2 }));
+  expect(await readBackupForRestore(JSON.stringify(blob), 'password')).toEqual({
+    ok: false,
+    error: 'UNSUPPORTED_VERSION',
+  });
+  expect(await read(blob)).toEqual({ ok: false, error: 'INVALID_CONTENT' });
+});
+
+test('バックアップの検証理由を記録し、任意の ID や値を出力しない', async () => {
+  const output = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const v = structuredClone(vault);
+    const e = v.nodes.e!;
+    if (e.kind !== 'entry') throw Error();
+    e.otp.period = 0;
+    const id = 'account-private';
+    delete v.nodes.e;
+    v.nodes[id] = { ...e, id };
+    expect(await read(await seal(v))).toEqual({ ok: false, error: 'INVALID_CONTENT' });
+    expect(output).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: expect.stringContaining('INVALID_FIELD'),
+        cause: expect.objectContaining({ field: 'otp.period' }),
+      }),
+    );
+    expect(JSON.stringify(output.mock.calls)).not.toMatch(/private|JBSWY3DPEHPK3PXP/);
+  } finally {
+    output.mockRestore();
+  }
+});
+
 test('不正な復号内容', async () => {
   for (const change of [
     { schemaVersion: 2 },

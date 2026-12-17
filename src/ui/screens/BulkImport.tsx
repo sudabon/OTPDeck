@@ -27,6 +27,7 @@ export function BulkImport({ store, vault, onClose }: BulkImportProps) {
   const [perIssuerFolders, setPerIssuerFolders] = useState(true);
   const [includeDuplicates, setIncludeDuplicates] = useState(false);
   const [saving, setSaving] = useState(false);
+  const submitting = useRef(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const activeRef = useRef(true);
@@ -45,6 +46,7 @@ export function BulkImport({ store, vault, onClose }: BulkImportProps) {
   }, [store]);
 
   const handleClose = useCallback(() => {
+    if (submitting.current) return false;
     setInputText('');
     setErrorMessage(null);
     onClose();
@@ -83,7 +85,8 @@ export function BulkImport({ store, vault, onClose }: BulkImportProps) {
     if (!file) return;
     try {
       const content = await file.text();
-      if (!activeRef.current || store.getSnapshot().status !== 'unlocked') return;
+      if (!activeRef.current || submitting.current || store.getSnapshot().status !== 'unlocked')
+        return;
       const parsed = parseBulkText(content, vault);
       if (!activeRef.current || store.getSnapshot().status !== 'unlocked') return;
       store.browse.getState().setBulkImportResult(parsed);
@@ -102,7 +105,8 @@ export function BulkImport({ store, vault, onClose }: BulkImportProps) {
   };
 
   const handleImport = async () => {
-    if (!result || targetCount === 0 || saving) return;
+    if (!result || targetCount === 0 || submitting.current) return;
+    submitting.current = true;
     setSaving(true);
     setErrorMessage(null);
     try {
@@ -112,7 +116,12 @@ export function BulkImport({ store, vault, onClose }: BulkImportProps) {
         today: formatLocalDate(new Date()),
       });
       const res = await store.repo.mutate(op);
-      if (!activeRef.current || store.getSnapshot().status !== 'unlocked') return;
+      if (
+        !activeRef.current ||
+        store.getSnapshot().status !== 'unlocked' ||
+        store.browse.getState().bulkImportResult !== result
+      )
+        return;
       if (!res.ok) {
         setErrorMessage('取り込みに失敗しました。もう一度お試しください');
         return;
@@ -131,6 +140,7 @@ export function BulkImport({ store, vault, onClose }: BulkImportProps) {
         setErrorMessage('取り込みに失敗しました。もう一度お試しください');
       }
     } finally {
+      submitting.current = false;
       if (activeRef.current) {
         setSaving(false);
       }
@@ -140,13 +150,19 @@ export function BulkImport({ store, vault, onClose }: BulkImportProps) {
   return (
     <Modal browse={store.browse} className={styles.screen} label="一括取り込み">
       <header className={styles.header}>
-        <button type="button" className={styles.backButton} aria-label="戻る" onClick={handleClose}>
+        <button
+          type="button"
+          className={styles.backButton}
+          aria-label="戻る"
+          onClick={handleClose}
+          disabled={saving}
+        >
           ← 戻る
         </button>
         <h1 className={styles.title}>一括取り込み</h1>
       </header>
 
-      <div className={styles.body}>
+      <div className={styles.body} inert={saving}>
         <p className={styles.notice} role="note">
           {STEAM_BLIZZARD_NOTICE}
         </p>
@@ -164,7 +180,10 @@ export function BulkImport({ store, vault, onClose }: BulkImportProps) {
             autoComplete="off"
             autoCapitalize="off"
             placeholder="otpauth://totp/..."
-            onChange={(event) => setInputText(event.target.value)}
+            onChange={(event) => {
+              setInputText(event.target.value);
+              store.browse.setState({ hasImportDraft: !!event.target.value.trim() });
+            }}
           />
           <div className={styles.inputActions}>
             <label className={styles.fileButton}>
@@ -261,7 +280,12 @@ export function BulkImport({ store, vault, onClose }: BulkImportProps) {
       </div>
 
       <footer className={styles.footer}>
-        <button type="button" className={styles.secondaryButton} onClick={handleClose}>
+        <button
+          type="button"
+          className={styles.secondaryButton}
+          onClick={handleClose}
+          disabled={saving}
+        >
           キャンセル
         </button>
         <button

@@ -10,25 +10,29 @@ import {
   isOwnSender,
 } from '../src/messaging/types';
 import { withWebLock } from '../src/storage/adapter';
-import { shouldAutoLock, shouldLockOnIdle } from '../src/storage/autoLock';
-import { getLastActivityAt, lockVault, recordActivity } from '../src/storage/session';
+import { shouldLockOnIdle } from '../src/storage/autoLock';
+import { lockVault, recordActivity, sessionStatus } from '../src/storage/session';
 import { getSettings } from '../src/storage/settings';
 
 const alarmName = 'autolock';
 
 async function ensureAlarm() {
-  if (!(await chrome.alarms.get(alarmName))) {
-    await chrome.alarms.create(alarmName, { periodInMinutes: 1 });
+  try {
+    if (!(await chrome.alarms.get(alarmName))) {
+      await chrome.alarms.create(alarmName, { periodInMinutes: 1 });
+    }
+  } catch (error) {
+    logger.error(error);
+    setTimeout(() => void ensureAlarm(), 5000);
   }
 }
 
 async function checkAutoLock() {
   try {
-    const last = await getLastActivityAt();
+    const status = await sessionStatus(chrome.storage.session);
     // 時刻だけが失われたセッションを放置しない。鍵自体はワーカーへ読み出さない。
-    if (last === null) return (await chrome.storage.session.getBytesInUse('dek')) > 0;
-    const settings = await getSettings();
-    return shouldAutoLock(Date.now(), last, settings);
+    if (status === 'missing') return (await chrome.storage.session.getBytesInUse('dek')) > 0;
+    return status === 'expired';
   } catch (error) {
     // 無操作時間を判定できない間も解除状態が続くのを防ぐ。
     logger.error(error);
@@ -38,6 +42,9 @@ async function checkAutoLock() {
 
 export default defineBackground(() => {
   installErrorHandlers();
+  void chrome.storage.session
+    .setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' })
+    .catch(logger.error);
   void chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
   // QR 取り込みのコマンド・右クリックメニュー・タブのリスナーを同期的に登録する。
   const qrCapture = createQrCaptureWorker();
@@ -47,7 +54,7 @@ export default defineBackground(() => {
     if (!isOwnSender(sender) || !isMsg(msg)) return;
     switch (msg.type) {
       case 'ACTIVITY':
-        if (isFromSidePanel(sender)) void recordActivity();
+        if (isFromSidePanel(sender)) void recordActivity().catch(logger.error);
         return;
       case 'START_QR_CAPTURE':
       case 'CANCEL_QR_CAPTURE':
@@ -72,14 +79,14 @@ export default defineBackground(() => {
 
   chrome.alarms.onAlarm.addListener((alarm) => {
     if (alarm.name === alarmName) {
-      void lockVault(chrome.storage.session, broadcast, withWebLock, checkAutoLock).catch(
+      return lockVault(chrome.storage.session, broadcast, withWebLock, checkAutoLock).catch(
         logger.error,
       );
     }
   });
   chrome.idle.onStateChanged.addListener((state) => {
     if (state !== 'locked') return;
-    void getSettings()
+    return getSettings()
       .then(
         (settings) => shouldLockOnIdle(state, settings),
         (error) => {

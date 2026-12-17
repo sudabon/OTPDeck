@@ -1,5 +1,6 @@
-import { parseVault } from '../core/parseVault';
+import { parseVaultResult } from '../core/parseVault';
 import type { Result, Vault } from '../core/types';
+import { logger } from '../logging/logger';
 import { fromBase64, toBase64 } from './base64';
 import { assertKdfIterations, deriveKek, DEFAULT_KDF_ITERATIONS } from './kdf';
 import type { VaultBlob } from './vaultCrypto';
@@ -40,16 +41,21 @@ export async function decryptBackup(
   text: string,
   password: string,
 ): Promise<Result<Vault, Failure>> {
-  const result = await readBackupForRestore(text, password);
+  const result = await readBackup(text, password, false);
   // 既存の呼び出し元には従来のエラー分類を返す。
   if (!result.ok && result.error === 'UNSUPPORTED_VERSION')
     return { ok: false, error: 'NOT_BACKUP' };
   return result;
 }
 
-export async function readBackupForRestore(
+export function readBackupForRestore(text: string, password: string) {
+  return readBackup(text, password, true);
+}
+
+async function readBackup(
   text: string,
   password: string,
+  reportUnsupportedSchema: boolean,
 ): Promise<Result<Vault, Failure> | { ok: false; error: 'UNSUPPORTED_VERSION' }> {
   let failure: Failure = 'NOT_BACKUP';
   try {
@@ -81,13 +87,19 @@ export async function readBackupForRestore(
     );
     failure = 'INVALID_CONTENT';
     try {
-      const value = parseVault(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)));
-      if (value) return { ok: true, value };
+      const result = parseVaultResult(
+        JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)),
+      );
+      if (result.ok) return result;
+      logger.error(new Error('Backup validation: ' + result.error.code, { cause: result.error }));
+      if (reportUnsupportedSchema && result.error.code === 'UNSUPPORTED_SCHEMA')
+        return { ok: false, error: 'UNSUPPORTED_VERSION' };
     } finally {
       bytes.fill(0);
     }
   } catch {
-    /* 外部ファイルの内容や例外を呼び出し側に渡さない */
+    // JSON のパース例外には外部ファイルの内容が含まれ得る。
+    if (failure === 'INVALID_CONTENT') logger.error('Backup validation: invalid JSON');
   }
   return { ok: false, error: failure };
 }

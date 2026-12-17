@@ -1,6 +1,8 @@
 import { Component, useEffect, useMemo, useSyncExternalStore, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { logger } from '../../logging/logger';
 import { QrCaptureBanner } from '../components/QrCaptureBanner';
+import { useTopModal } from '../dialogs/Modal';
 import type { QrCaptureController } from '../qrCapture';
 import { LOCK_FAILED_MESSAGE, type PanelStore } from '../store';
 import { Browse } from './Browse';
@@ -43,7 +45,23 @@ export class PanelErrorBoundary extends Component<
 }
 
 export function Panel({ store, qr }: { store: PanelStore; qr?: QrCaptureController }) {
-  const { status, notice } = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  const { status, notice, clipboardWarning, settingsReadFailed } = useSyncExternalStore(
+    store.subscribe,
+    store.getSnapshot,
+  );
+  const topModal = useTopModal(store.browse);
+  const warning = clipboardWarning && (
+    <div className={styles.clipboardWarning} role="alert">
+      <span>{clipboardWarning}</span>
+      <button
+        type="button"
+        aria-label="自動消去の警告を閉じる"
+        onClick={() => void store.dismissClipboardWarning()}
+      >
+        閉じる
+      </button>
+    </div>
+  );
 
   // ロック中なども含め、ファイルドロップで拡張ページが遷移しないように既定動作を抑止する
   useEffect(() => {
@@ -65,6 +83,17 @@ export function Panel({ store, qr }: { store: PanelStore; qr?: QrCaptureControll
 
   return (
     <div className={styles.root}>
+      {topModal && warning ? createPortal(warning, topModal) : warning}
+      {settingsReadFailed && (
+        <div className={styles.clipboardWarning} role="alert">
+          <span>
+            設定を読み込めませんでした。表示中の設定は保存された値と異なる場合があります。
+          </span>
+          <button type="button" onClick={() => void store.loadSettings()}>
+            設定を再読込
+          </button>
+        </div>
+      )}
       {qr && <QrCaptureBanner qr={qr} locked={status !== 'unlocked'} />}
       <div className={styles.screen}>
         {status === 'unlocked' ? (

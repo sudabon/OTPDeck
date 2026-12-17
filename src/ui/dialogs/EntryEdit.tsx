@@ -6,6 +6,7 @@ import { parsePeriodInput } from '../../core/otpParams';
 import { trash, updateEntry, type EntryPatch } from '../../core/tree';
 import type { Algorithm, EntryNode, NodeId } from '../../core/types';
 import { runEdit } from '../edit/editActions';
+import { sameNodeIgnoringUsage } from '../edit/undoSnapshot';
 import {
   EMPTY_NAME_ERROR,
   SECRET_CHANGE_CONFIRM_MESSAGE,
@@ -37,6 +38,7 @@ export function EntryEdit({ store, entryId, onClose, fallback }: EntryEditProps)
   const entry: EntryNode | null =
     node && node.kind === 'entry' && node.deletedAt === undefined ? node : null;
 
+  const [original] = useState(entry);
   const [name, setName] = useState(() => entry?.name ?? '');
   const [issuer, setIssuer] = useState(() => entry?.issuer ?? '');
   const [account, setAccount] = useState(() => entry?.account ?? '');
@@ -53,6 +55,7 @@ export function EntryEdit({ store, entryId, onClose, fallback }: EntryEditProps)
   const [pendingSecretPatch, setPendingSecretPatch] = useState<EntryPatch | null>(null);
   const [confirmTrashOpen, setConfirmTrashOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const submitting = useRef(false);
 
   // 06-add-hierarchy-editing D9: 新しいシークレット入力欄は非制御 input にし、DOM の value 属性に同期されないようにする
   const newSecretRef = useRef<HTMLInputElement | null>(null);
@@ -84,35 +87,47 @@ export function EntryEdit({ store, entryId, onClose, fallback }: EntryEditProps)
     }
     store.browse.getState().pushOverlay({
       id: ENTRY_EDIT_OVERLAY_ID,
-      onClose: () => closeDialog(),
+      onClose: () => (submitting.current ? false : closeDialog()),
     });
     const unsubscribeLock = store.onLock(() => {
       closeDialog();
     });
     return () => {
+      submitting.current = false;
       clearNewSecretInput();
       unsubscribeLock();
       store.browse.getState().removeOverlay(ENTRY_EDIT_OVERLAY_ID);
     };
   }, [store, hasEntry, closeDialog, clearNewSecretInput]);
 
-  if (!entry) return null;
+  if (!entry || !original) return null;
+  const changed = !sameNodeIgnoringUsage(original, entry);
 
-  const commitPatch = async (patch: EntryPatch) => {
+  const commit = async (patch: EntryPatch | null) => {
+    if (submitting.current) return;
+    submitting.current = true;
     setSaving(true);
     try {
-      const res = await runEdit(store, 'updateEntry', (v) => updateEntry(v, entry.id, patch));
-      if (res?.ok) {
+      const res = patch
+        ? await runEdit(store, 'updateEntry', (v) => {
+            const latest = v.nodes[entry.id];
+            if (latest && !sameNodeIgnoringUsage(original, latest))
+              return { ok: false, error: { code: 'INVALID_TARGET' } };
+            return updateEntry(v, entry.id, patch);
+          })
+        : await runEdit(store, 'trash', (v) => trash(v, [entry.id]));
+      if (res?.ok && submitting.current) {
         closeDialog();
       }
     } finally {
+      submitting.current = false;
       setSaving(false);
     }
   };
 
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
-    if (saving) return;
+    if (saving || changed) return;
 
     const trimmedName = name.trim();
     if (trimmedName.length === 0) {
@@ -175,15 +190,7 @@ export function EntryEdit({ store, entryId, onClose, fallback }: EntryEditProps)
       return;
     }
 
-    void commitPatch(patch);
-  };
-
-  const handleConfirmTrash = async () => {
-    setConfirmTrashOpen(false);
-    const res = await runEdit(store, 'trash', (v) => trash(v, [entry.id]));
-    if (res?.ok) {
-      closeDialog();
-    }
+    void commit(patch);
   };
 
   const stopReveal = () => setRevealingSecret(false);
@@ -201,12 +208,12 @@ export function EntryEdit({ store, entryId, onClose, fallback }: EntryEditProps)
       <div className={styles.dialog} data-testid="entry-edit-dialog">
         <header className={styles.header}>
           <h2 className={styles.title}>詳細を編集</h2>
-          <IconButton label="閉じる" className="modalClose" onClick={closeDialog}>
+          <IconButton label="閉じる" className="modalClose" onClick={closeDialog} disabled={saving}>
             ×
           </IconButton>
         </header>
 
-        <form className={styles.form} onSubmit={handleSubmit} noValidate>
+        <form className={styles.form} onSubmit={handleSubmit} noValidate inert={saving}>
           <div className={styles.body}>
             <div className={styles.field}>
               <label className={styles.label} htmlFor="entry-edit-name">
@@ -384,10 +391,16 @@ export function EntryEdit({ store, entryId, onClose, fallback }: EntryEditProps)
             </div>
           </div>
 
+          {changed && (
+            <p role="alert" className={styles.error}>
+              別の操作でこのエントリが変更されました。閉じてから開き直してください。
+            </p>
+          )}
           <footer className={styles.footer}>
             <button
               type="button"
               className={styles.dangerLink}
+              disabled={saving}
               onClick={() => setConfirmTrashOpen(true)}
             >
               ゴミ箱に移動
@@ -401,7 +414,7 @@ export function EntryEdit({ store, entryId, onClose, fallback }: EntryEditProps)
               >
                 キャンセル
               </button>
-              <button type="submit" className={styles.primaryButton} disabled={saving}>
+              <button type="submit" className={styles.primaryButton} disabled={saving || changed}>
                 保存
               </button>
             </div>
@@ -420,7 +433,7 @@ export function EntryEdit({ store, entryId, onClose, fallback }: EntryEditProps)
           onConfirm={() => {
             const patch = pendingSecretPatch;
             setPendingSecretPatch(null);
-            void commitPatch(patch);
+            void commit(patch);
           }}
           onCancel={() => setPendingSecretPatch(null)}
         />
@@ -434,7 +447,10 @@ export function EntryEdit({ store, entryId, onClose, fallback }: EntryEditProps)
           message={formatTrashConfirmMessage([{ kind: 'entry', name: entry.name }], 1)}
           confirmLabel="ゴミ箱に移動"
           danger={true}
-          onConfirm={() => void handleConfirmTrash()}
+          onConfirm={() => {
+            setConfirmTrashOpen(false);
+            void commit(null);
+          }}
           onCancel={() => setConfirmTrashOpen(false)}
         />
       )}

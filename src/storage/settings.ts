@@ -58,14 +58,20 @@ function rawClipboardClearSeconds(raw: unknown): unknown {
     : undefined;
 }
 
-export async function getCopySettings(local: StorageArea): Promise<Settings> {
-  const { settings } = await local.get('settings');
-  const result = sanitizeSettings(settings);
+export function readSettings(raw: unknown) {
+  const settings = sanitizeSettings(raw);
   // 旧版の範囲外の値を、利用者が明示的に消去を無効にした設定と区別する。
-  const delay = rawClipboardClearSeconds(settings);
-  if (delay !== undefined && delay !== result.clipboardClearSeconds)
-    throw new RangeError('Invalid clipboard delay');
-  return result;
+  const delay = rawClipboardClearSeconds(raw);
+  return {
+    settings,
+    invalidClipboardDelay: delay !== undefined && delay !== settings.clipboardClearSeconds,
+  };
+}
+
+export async function getCopySettings(local: StorageArea): Promise<Settings> {
+  const { settings, invalidClipboardDelay } = readSettings((await local.get('settings')).settings);
+  if (invalidClipboardDelay) throw new RangeError('Invalid clipboard delay');
+  return settings;
 }
 
 export async function updateSettings(
@@ -73,15 +79,13 @@ export async function updateSettings(
   local: StorageArea = chrome.storage.local,
 ): Promise<void> {
   const { settings: raw } = await local.get('settings');
-  const current = sanitizeSettings(raw);
+  const { settings: current, invalidClipboardDelay } = readSettings(raw);
   const sanitized = sanitizeSettings({ ...current, ...partial });
   // 他の設定を保存したときに、範囲外の消去秒数を黙って無効 (0) へ上書きしない。
-  const delay = rawClipboardClearSeconds(raw);
-  const preserveInvalidDelay =
-    partial.clipboardClearSeconds === undefined &&
-    delay !== undefined &&
-    delay !== current.clipboardClearSeconds;
+  const preserveInvalidDelay = partial.clipboardClearSeconds === undefined && invalidClipboardDelay;
   await local.set({
-    settings: preserveInvalidDelay ? { ...sanitized, clipboardClearSeconds: delay } : sanitized,
+    settings: preserveInvalidDelay
+      ? { ...sanitized, clipboardClearSeconds: rawClipboardClearSeconds(raw) }
+      : sanitized,
   });
 }

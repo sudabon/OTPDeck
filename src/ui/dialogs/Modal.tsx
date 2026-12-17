@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useCallback, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import { focusable } from '../focus';
 import type { BrowseStore } from '../store';
 
@@ -42,6 +42,13 @@ export function subscribeTopModal(browse: BrowseStore, listener: () => void): ()
   return () => {
     stack.listeners.delete(listener);
   };
+}
+
+export function useTopModal(browse: BrowseStore) {
+  return useSyncExternalStore(
+    useCallback((listener: () => void) => subscribeTopModal(browse, listener), [browse]),
+    () => getTopModal(browse),
+  );
 }
 
 interface Props {
