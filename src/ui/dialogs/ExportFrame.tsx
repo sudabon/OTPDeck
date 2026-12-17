@@ -16,11 +16,12 @@ export function ExportFrame({
   children: ReactNode;
   close: () => boolean | void;
   /** バックアップのように画面として開くときだけ、画面の初期フォーカス（最初の入力欄）を当てる。
+   * 文字列を渡すとその値が変わるたびに初期フォーカスを当て直す。
    * QRエクスポートは Modal の「最初の操作対象」に任せ、← → を入力欄に奪わせない。 */
-  screen?: boolean;
+  screen?: boolean | string;
 }) {
   const ref = useRef(close);
-  const screenRef = useInitialFocus<HTMLElement>(screen && title);
+  const screenRef = useInitialFocus<HTMLElement>(screen === true ? title : screen);
   useLayoutEffect(() => {
     ref.current = close;
   });

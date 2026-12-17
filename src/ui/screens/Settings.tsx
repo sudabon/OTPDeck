@@ -172,6 +172,8 @@ export function Settings({
             cancel={back}
             submit={async (password, current) => {
               await store.repo.changePassword(current, password);
+              if (store.getSnapshot().status !== 'unlocked') return;
+              store.browse.getState().showToast({ message: 'マスターパスワードを変更しました' });
               if (store.browse.getState().settingsPage === 'password') back();
             }}
           />

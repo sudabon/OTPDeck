@@ -53,7 +53,7 @@ export function assertVaultBlob(value: unknown): asserts value is VaultBlob {
     !kdf ||
     kdf.name !== 'PBKDF2' ||
     kdf.hash !== 'SHA-256' ||
-    // 旧版の保存形式は受け付ける。鍵を導出する直前に unwrap で処理量を制限する。
+    // 形式検証では 32 ビット上限までを受け付け、鍵を導出する直前に unwrap で処理量を制限する。
     !Number.isSafeInteger(kdf.iterations) ||
     kdf.iterations < 1 ||
     kdf.iterations > 0xffffffff ||
@@ -113,12 +113,12 @@ async function unwrap(blob: VaultBlob, password: string): Promise<Bytes> {
   assertVaultBlob(blob);
   const { iterations } = blob.kdf;
   const salt = decode(blob.kdf.salt, 16);
-  // 旧版で意図的に上限を超えて設定した場合だけ、利用者が今回の導出を許可できる。
+  // 反復回数が上限を超える場合は破損や改ざんの可能性があるため、利用者が明示的に承認したときだけ導出する。
   if (
     iterations > MAX_KDF_ITERATIONS &&
     (typeof globalThis.confirm !== 'function' ||
       !globalThis.confirm(
-        `鍵の導出に必要な反復回数（${iterations}回）が上限を超えています。データが破損している可能性があり、処理には長時間かかります。旧版でこの回数に設定した場合のみ続行してください。続行しますか？`,
+        `鍵の導出に必要な反復回数（${iterations}回）が上限を超えています。データが破損または改ざんされている可能性があり、処理には長時間かかります。心当たりがある場合のみ続行してください。続行しますか？`,
       ))
   )
     throw new KdfLimitError();

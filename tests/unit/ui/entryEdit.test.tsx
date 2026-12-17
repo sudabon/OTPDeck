@@ -4,6 +4,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import { totp } from '../../../src/core/totp';
 import { trash, updateEntry } from '../../../src/core/tree';
 import type { EntryNode } from '../../../src/core/types';
+import { EntryEdit } from '../../../src/ui/dialogs/EntryEdit';
 import { Panel } from '../../../src/ui/screens/Panel';
 import { createSmallVault } from '../../fixtures/vaults';
 import { createUnlockedHarness } from './helpers';
@@ -282,6 +283,26 @@ describe('エントリ詳細の編集 (5.1–5.4)', () => {
     });
 
     await waitFor(() => {
+      expect(screen.queryByTestId('entry-edit-dialog')).toBeNull();
+      expect(store.browse.getState().overlayStack).toEqual([]);
+    });
+
+    disconnect();
+  });
+
+  test('親フォルダがゴミ箱に移されたエントリでは EntryEdit が即座に閉じる', async () => {
+    const { vault, ids } = createSmallVault();
+    const { store, disconnect } = await createUnlockedHarness(vault);
+    const onClose = vi.fn();
+    render(<EntryEdit store={store} entryId={ids.prodAdmin} onClose={onClose} />);
+    expect(screen.getByTestId('entry-edit-dialog')).toBeTruthy();
+
+    await act(async () => {
+      await store.repo.mutate((v) => trash(v, [ids.prod]));
+    });
+
+    await waitFor(() => {
+      expect(onClose).toHaveBeenCalled();
       expect(screen.queryByTestId('entry-edit-dialog')).toBeNull();
       expect(store.browse.getState().overlayStack).toEqual([]);
     });

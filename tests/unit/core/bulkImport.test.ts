@@ -260,6 +260,57 @@ describe('buildBulkImportOp', () => {
     expect(countEntries(v3, ROOT_ID)).toBe(countEntries(v1, ROOT_ID) + 4);
   });
 
+  test('読み込み後に追加された既存シークレットは保存時に重複としてスキップされる（includeDuplicates: false）', () => {
+    const ctx = makeCtx();
+    const v0 = createEmptyVault(ctx);
+    const text = [
+      'otpauth://totp/ACME:alice?secret=JBSWY3DPEHPK3PXP&issuer=ACME',
+      'otpauth://totp/GitHub:bob?secret=GEZDGNBVGY3TQOJQ&issuer=GitHub',
+    ].join('\n');
+    const parsed = parseBulkText(text, v0);
+    expect(parsed.counts.ready).toBe(2);
+
+    // 読み込み〜保存の間に別経路で JBSWY3DPEHPK3PXP が追加された
+    const vConcurrent = unwrap(
+      addEntry(
+        v0,
+        ROOT_ID,
+        {
+          name: 'concurrent',
+          otp: { secret: 'JBSWY3DPEHPK3PXP', algorithm: 'SHA1', digits: 6, period: 30 },
+        },
+        undefined,
+        ctx,
+      ),
+    );
+
+    const vAfter = unwrap(
+      buildBulkImportOp(
+        parsed.rows,
+        { perIssuerFolders: true, includeDuplicates: false, today: '2026-12-11' },
+        ctx,
+      )(vConcurrent),
+    );
+    assertInvariants(vAfter);
+    // concurrent + GitHub:bob の 2 件のみ（ACME は作成されず二重登録もされない）
+    expect(countEntries(vAfter, ROOT_ID)).toBe(2);
+    const rootChildren = (vAfter.nodes[ROOT_ID] as FolderNode).children.map(
+      (id) => vAfter.nodes[id]?.name,
+    );
+    expect(rootChildren).toEqual(['concurrent', 'GitHub']);
+
+    // includeDuplicates: true なら両方取り込む
+    const vWithDup = unwrap(
+      buildBulkImportOp(
+        parsed.rows,
+        { perIssuerFolders: true, includeDuplicates: true, today: '2026-12-11' },
+        ctx,
+      )(vConcurrent),
+    );
+    assertInvariants(vWithDup);
+    expect(countEntries(vWithDup, ROOT_ID)).toBe(3);
+  });
+
   test('3.8 Authenticator 拡張のバックアップフィクスチャ（CRLF・パラメータ付き）を全件取り込める', () => {
     const fixturePath = resolve(process.cwd(), 'tests/fixtures/otpauth/authenticator-backup.txt');
     const raw = readFileSync(fixturePath, 'utf8');

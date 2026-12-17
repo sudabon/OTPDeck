@@ -128,7 +128,17 @@ export function buildBulkImportOp(
   ctx?: TreeContext,
 ): (vault: Vault) => Result<Vault, TreeError> {
   return (vault: Vault): Result<Vault, TreeError> => {
-    const targets = selectBulkTargetRows(rows, options.includeDuplicates);
+    let targets = selectBulkTargetRows(rows, options.includeDuplicates);
+    if (!options.includeDuplicates) {
+      const existingSecrets = collectActiveSecrets(vault);
+      const seen = new Set<string>();
+      targets = targets.filter((row) => {
+        const key = normalizeSecretForComparison(row.otp.secret);
+        if (existingSecrets.has(key) || seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+    }
     if (targets.length === 0) {
       return { ok: true, value: vault };
     }

@@ -7,6 +7,7 @@ import {
   parseBulkText,
   selectBulkTargetRows,
 } from '../../core/bulkImport';
+import { countEntries } from '../../core/tree';
 import { ROOT_ID, type Vault } from '../../core/types';
 import { logger } from '../../logging/logger';
 import { importErrorMessage, STEAM_BLIZZARD_NOTICE } from '../importMessages';
@@ -115,7 +116,14 @@ export function BulkImport({ store, vault, onClose }: BulkImportProps) {
         includeDuplicates,
         today: formatLocalDate(new Date()),
       });
-      const res = await store.repo.mutate(op);
+      let importedCount = 0;
+      const res = await store.repo.mutate((current) => {
+        const next = op(current);
+        if (next.ok) {
+          importedCount = countEntries(next.value, ROOT_ID) - countEntries(current, ROOT_ID);
+        }
+        return next;
+      });
       if (
         !activeRef.current ||
         store.getSnapshot().status !== 'unlocked' ||
@@ -131,7 +139,7 @@ export function BulkImport({ store, vault, onClose }: BulkImportProps) {
       browseState.closeBulkImport();
       browseState.openFolder(ROOT_ID, store.getSnapshot().vault);
       browseState.showToast({
-        message: `${targetCount}件を取り込みました`,
+        message: `${importedCount}件を取り込みました`,
         tone: 'default',
       });
     } catch (error) {

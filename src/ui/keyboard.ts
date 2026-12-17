@@ -26,11 +26,24 @@ export interface UseKeyboardNavigationOptions {
   browseHidden?: boolean;
 }
 
+const NON_TEXT_INPUT_TYPES = new Set([
+  'checkbox',
+  'radio',
+  'button',
+  'submit',
+  'reset',
+  'image',
+  'file',
+]);
+
 function isEditableElement(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   if (target.isContentEditable) return true;
+  if (target instanceof HTMLInputElement) {
+    return !NON_TEXT_INPUT_TYPES.has(target.type.toLowerCase());
+  }
   const tag = target.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+  return tag === 'TEXTAREA' || tag === 'SELECT';
 }
 
 function isSortableHandle(target: EventTarget | null): boolean {
@@ -159,7 +172,7 @@ export function useKeyboardNavigation({
       }
 
       // dnd-kit のキーボードドラッグ中は @dnd-kit 側のセンサーへキー入力を譲る
-      if (dragging || isSortableHandle(event.target)) {
+      if (dragging) {
         return;
       }
 
@@ -200,6 +213,11 @@ export function useKeyboardNavigation({
           undo();
           return;
         }
+      }
+
+      // ドラッグハンドル上では Space/Enter 等を @dnd-kit のキーボードセンサーへ譲る
+      if (isSortableHandle(event.target)) {
+        return;
       }
 
       // 編集モード中の Alt+↑ / Alt+↓ で同じ階層内の並べ替え
@@ -344,13 +362,15 @@ export function useKeyboardNavigation({
     setActiveIndex(index);
   }, []);
 
+  const getRowElement = useCallback((key: string) => rowRefs.current.get(key), []);
+
   function getTabIndex(index: number): number {
     return index === effectiveActiveIndex ? 0 : -1;
   }
 
   return {
     registerRowRef,
-    getRowElement: (key: string) => rowRefs.current.get(key),
+    getRowElement,
     getTabIndex,
     handleRowFocus,
   };

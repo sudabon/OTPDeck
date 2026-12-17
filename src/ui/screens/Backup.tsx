@@ -153,12 +153,13 @@ export function Backup({ store, vault }: { store: PanelStore; vault: Vault }) {
     });
   }
   const encrypt = step === 'encrypt';
+  const view = data ? 'summary' : encrypt ? 'encrypt' : step === 'restore' ? 'restore' : 'home';
   return (
     <>
-      <ExportFrame store={store} title="バックアップ" close={close} screen>
+      <ExportFrame store={store} title="バックアップ" close={close} screen={!busy && view}>
         {!data && step !== 'restore' && !encrypt && (
           <>
-            <button disabled={busy} onClick={() => setStep('backup')}>
+            <button data-initial-focus disabled={busy} onClick={() => setStep('backup')}>
               {prompts.backup}
             </button>
             <button disabled={busy} onClick={() => setStep('restore')}>
@@ -195,6 +196,7 @@ export function Backup({ store, vault }: { store: PanelStore; vault: Vault }) {
               バックアップ用パスワード
               <input
                 type="password"
+                data-initial-focus={file ? '' : undefined}
                 autoComplete={encrypt ? 'new-password' : 'current-password'}
                 value={password}
                 disabled={busy}
@@ -228,7 +230,7 @@ export function Backup({ store, vault }: { store: PanelStore; vault: Vault }) {
               {summary.trash} 件）
             </p>
             <footer>
-              <button disabled={busy} onClick={() => setStep('confirm')}>
+              <button data-initial-focus disabled={busy} onClick={() => setStep('confirm')}>
                 置き換え
               </button>
               <button

@@ -16,7 +16,15 @@ import {
   sortableKeyboardCoordinates,
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable';
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { useStore } from 'zustand';
 import { effectiveEnvTag } from '../../core/envTag';
 import { search } from '../../core/search';
@@ -79,7 +87,7 @@ import {
   formatTrashConfirmMessage,
 } from '../edit/messages';
 import { formatEntryCopyLabel, formatPath } from '../format';
-import { useInitialFocus } from '../focus';
+import { isFocusLost, useInitialFocus } from '../focus';
 import { useKeyboardNavigation, type RowDescriptor } from '../keyboard';
 import { useQrPasteDrop } from '../qrPasteDrop';
 import { buildFolderTrail, LOCK_FAILED_MESSAGE, type PanelStore } from '../store';
@@ -203,6 +211,13 @@ export function Browse({ store, headerActions }: BrowseProps) {
   });
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingFocusKeysRef = useRef<string[] | null>(null);
+  const [focusFallbackTick, setFocusFallbackTick] = useState(0);
+
+  const scheduleFocusFallback = useCallback((keys: string[]) => {
+    pendingFocusKeysRef.current = keys;
+    setFocusFallbackTick((n) => n + 1);
+  }, []);
 
   useEffect(() => trackActivity(window, store.notify), [store]);
 
@@ -450,24 +465,49 @@ export function Browse({ store, headerActions }: BrowseProps) {
     store.browse.getState().startCreatingFolder();
   }, [store]);
 
+  const neighborRowKeys = useCallback(
+    (excludedIds: ReadonlySet<NodeId>): string[] => {
+      const firstIdx = rows.findIndex((row) => excludedIds.has(row.id));
+      if (firstIdx < 0) return [];
+      const keys: string[] = [];
+      for (let i = firstIdx + 1; i < rows.length; i++) {
+        if (!excludedIds.has(rows[i]!.id)) {
+          keys.push(rows[i]!.key);
+          break;
+        }
+      }
+      for (let i = firstIdx - 1; i >= 0; i--) {
+        if (!excludedIds.has(rows[i]!.id)) {
+          keys.push(rows[i]!.key);
+          break;
+        }
+      }
+      return keys;
+    },
+    [rows],
+  );
+
   const handleCommitCreateFolder = useCallback(
     (name: string, envTag?: EnvTag) => {
+      const id = globalThis.crypto.randomUUID();
       store.browse.getState().stopCreatingFolder();
       void runEdit(store, 'createFolder', (v) => {
-        const id = globalThis.crypto.randomUUID();
         const created = createFolder(v, currentFolderId, name, undefined, undefined, {
           genId: () => id,
         });
         if (!created.ok || envTag === undefined) return created;
         return setEnvTag(created.value, id, envTag);
+      }).then((res) => {
+        scheduleFocusFallback(res?.ok ? [`item:${id}`] : []);
       });
     },
-    [store, currentFolderId],
+    [store, currentFolderId, scheduleFocusFallback],
   );
 
   const handleCancelCreateFolder = useCallback(() => {
     store.browse.getState().stopCreatingFolder();
-  }, [store]);
+    scheduleFocusFallback([]);
+  }, [store, scheduleFocusFallback]);
 
   const handleStartRename = useCallback(
     (nodeId: NodeId, recent = false) => {
@@ -479,16 +519,23 @@ export function Browse({ store, headerActions }: BrowseProps) {
 
   const handleCommitRename = useCallback(
     (node: TreeNode, nextName: string) => {
+      const targetKey = `${renamingRecent ? 'recent' : 'item'}:${node.id}`;
       store.browse.getState().stopRenaming();
+      scheduleFocusFallback([targetKey]);
       if (nextName === node.name) return;
-      void runEdit(store, 'rename', (v) => rename(v, node.id, nextName));
+      void runEdit(store, 'rename', (v) => rename(v, node.id, nextName)).then(() => {
+        scheduleFocusFallback([targetKey]);
+      });
     },
-    [store],
+    [store, renamingRecent, scheduleFocusFallback],
   );
 
   const handleCancelRename = useCallback(() => {
+    const id = store.browse.getState().edit.renaming;
+    const targetKey = id ? `${renamingRecent ? 'recent' : 'item'}:${id}` : null;
     store.browse.getState().stopRenaming();
-  }, [store]);
+    scheduleFocusFallback(targetKey ? [targetKey] : []);
+  }, [store, renamingRecent, scheduleFocusFallback]);
 
   const handleSetEnvTag = useCallback(
     (folder: FolderNode, tag: EnvTag | undefined) => {
@@ -499,6 +546,10 @@ export function Browse({ store, headerActions }: BrowseProps) {
 
   const handleDissolveFolder = useCallback(
     (folder: FolderNode) => {
+      const candidates = [
+        ...folder.children.map((id) => `item:${id}`),
+        ...neighborRowKeys(new Set([folder.id])),
+      ];
       void runEdit(store, 'dissolve', (v) => dissolveFolder(v, folder.id), {
         message: (_next, before) => {
           const target = before.nodes[folder.id];
@@ -506,15 +557,18 @@ export function Browse({ store, headerActions }: BrowseProps) {
             ? `${EDIT_SUCCESS_MESSAGES.dissolve}。環境タグ「${target.envTag}」も解除されました`
             : EDIT_SUCCESS_MESSAGES.dissolve;
         },
+      }).then(() => {
+        scheduleFocusFallback(candidates);
       });
     },
-    [store],
+    [store, neighborRowKeys, scheduleFocusFallback],
   );
 
   const handleConfirmMove = useCallback(
     (destFolderId: NodeId) => {
       if (!moveTargetIds || moveTargetIds.length === 0) return;
       const idsToMove = moveTargetIds;
+      const candidates = neighborRowKeys(new Set(idsToMove));
       setMoveTargetIds(null);
       void runEdit(store, 'move', (v) => move(v, idsToMove, destFolderId), {
         message: (_next, before) =>
@@ -526,9 +580,10 @@ export function Browse({ store, headerActions }: BrowseProps) {
         if (res?.ok) {
           store.browse.getState().clearSelection();
         }
+        scheduleFocusFallback(candidates);
       });
     },
-    [store, moveTargetIds],
+    [store, moveTargetIds, neighborRowKeys, scheduleFocusFallback],
   );
 
   const handleConfirmWrap = useCallback(
@@ -537,11 +592,12 @@ export function Browse({ store, headerActions }: BrowseProps) {
       if (selectedOrderedIds.length === 0) return;
       const idsToWrap = selectedOrderedIds;
       const exclude = new Set(idsToWrap);
+      const candidates = neighborRowKeys(exclude);
+      const newId = globalThis.crypto.randomUUID();
       void runEdit(
         store,
         'wrap',
         (v) => {
-          const newId = globalThis.crypto.randomUUID();
           const wrapped = wrapInNewFolder(v, idsToWrap, name, { genId: () => newId });
           if (!wrapped.ok || envTag === undefined) return wrapped;
           return setEnvTag(wrapped.value, newId, envTag);
@@ -557,14 +613,16 @@ export function Browse({ store, headerActions }: BrowseProps) {
         if (res?.ok) {
           store.browse.getState().clearSelection();
         }
+        scheduleFocusFallback(res?.ok ? [`item:${newId}`, ...candidates] : candidates);
       });
     },
-    [store, selectedOrderedIds, currentFolderId],
+    [store, selectedOrderedIds, currentFolderId, neighborRowKeys, scheduleFocusFallback],
   );
 
   const handleConfirmDelete = useCallback(() => {
     if (!deleteTargetIds || deleteTargetIds.length === 0) return;
     const idsToDelete = deleteTargetIds;
+    const candidates = neighborRowKeys(new Set(idsToDelete));
     setDeleteTargetIds(null);
     void runEdit(store, 'trash', (v) => {
       const remaining = idsToDelete.filter((id) => isOnTree(v, id));
@@ -574,8 +632,9 @@ export function Browse({ store, headerActions }: BrowseProps) {
       if (res?.ok) {
         store.browse.getState().clearSelection();
       }
+      scheduleFocusFallback(candidates);
     });
-  }, [store, deleteTargetIds]);
+  }, [store, deleteTargetIds, neighborRowKeys, scheduleFocusFallback]);
 
   const handleAltReorder = useCallback(
     (nodeId: NodeId, direction: -1 | 1): boolean => {
@@ -841,6 +900,29 @@ export function Browse({ store, headerActions }: BrowseProps) {
     isDragging: activeDragId !== null,
     browseHidden: trashOpen || !!settingsPage,
   });
+
+  useLayoutEffect(() => {
+    const keys = pendingFocusKeysRef.current;
+    if (keys === null) return;
+    pendingFocusKeysRef.current = null;
+    if (trashOpen || settingsPage || store.browse.getState().overlayStack.length > 0) return;
+    if (!isFocusLost()) return;
+    for (const key of keys) {
+      const el = getRowElement(key);
+      if (el?.isConnected) {
+        el.focus();
+        return;
+      }
+    }
+    for (const row of rows) {
+      const el = getRowElement(row.key);
+      if (el?.isConnected) {
+        el.focus();
+        return;
+      }
+    }
+    searchInputRef.current?.focus();
+  }, [focusFallbackTick, rows, trashOpen, settingsPage, store, getRowElement]);
 
   const renderRenameSlot = useCallback(
     (node: TreeNode) => {

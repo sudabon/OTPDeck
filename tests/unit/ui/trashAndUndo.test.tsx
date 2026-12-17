@@ -344,6 +344,43 @@ describe('ゴミ箱・削除・完全削除・元に戻す (8.1–8.5, 9.2)', ()
     disconnect();
   });
 
+  test('編集モードでドラッグハンドルや選択チェックボックスにフォーカスがあっても Ctrl+Z で元に戻せる', async () => {
+    const { vault, ids } = createSmallVault();
+    const { store, setupUser, disconnect } = await createUnlockedHarness(vault);
+    const user = setupUser();
+    render(<Panel store={store} />);
+
+    await user.click(screen.getByRole('button', { name: '編集モード' }));
+
+    // 1. ドラッグハンドルにフォーカスがある状態で Ctrl+Z
+    await user.click(screen.getByTestId(`row-menu-button-${ids.personal}`));
+    await user.click(screen.getByRole('menuitem', { name: '削除' }));
+    await user.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', { name: 'ゴミ箱に移動' }),
+    );
+    await waitFor(() => expect(screen.queryByTestId(`entry-row-${ids.personal}`)).toBeNull());
+
+    const handle = screen.getByTestId(`drag-handle-${ids.minimal}`);
+    handle.focus();
+    fireEvent.keyDown(handle, { key: 'z', ctrlKey: true });
+    await waitFor(() => expect(screen.getByTestId(`entry-row-${ids.personal}`)).toBeTruthy());
+
+    // 2. 選択チェックボックスにフォーカスがある状態で Ctrl+Z
+    await user.click(screen.getByTestId(`row-menu-button-${ids.personal}`));
+    await user.click(screen.getByRole('menuitem', { name: '削除' }));
+    await user.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', { name: 'ゴミ箱に移動' }),
+    );
+    await waitFor(() => expect(screen.queryByTestId(`entry-row-${ids.personal}`)).toBeNull());
+
+    const checkbox = screen.getByTestId(`select-${ids.minimal}`);
+    checkbox.focus();
+    fireEvent.keyDown(checkbox, { key: 'z', ctrlKey: true });
+    await waitFor(() => expect(screen.getByTestId(`entry-row-${ids.personal}`)).toBeTruthy());
+
+    disconnect();
+  });
+
   test('PasswordPromptDialog で照合例外が起きたらエラーを記録してメッセージを出す', async () => {
     const browse = createBrowseStore();
     const errorSpy = vi.spyOn(logger, 'error').mockImplementation(() => {});
@@ -377,5 +414,91 @@ describe('ゴミ箱・削除・完全削除・元に戻す (8.1–8.5, 9.2)', ()
     expect(errorSpy).toHaveBeenCalledWith(err);
     expect(onConfirm).not.toHaveBeenCalled();
     expect(input.value).toBe('');
+  });
+
+  test('削除・移動・復元・完全削除・ゴミ箱を空にする後にフォーカスが body に落ちない', async () => {
+    const { vault, ids } = createSmallVault();
+    const { store, setupUser, disconnect } = await createUnlockedHarness(vault);
+    const user = setupUser();
+    render(<Panel store={store} />);
+
+    // 1. ブラウズでの単一削除 → 隣の行（minimal）へ移る
+    await user.click(screen.getByTestId(`row-menu-button-${ids.personal}`));
+    await user.click(screen.getByRole('menuitem', { name: '削除' }));
+    await user.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', { name: 'ゴミ箱に移動' }),
+    );
+    await waitFor(() => expect(screen.queryByTestId(`entry-row-${ids.personal}`)).toBeNull());
+    await waitFor(() => {
+      expect(document.activeElement).toBe(
+        screen.getByRole('button', { name: 'minimal のコードをコピー' }),
+      );
+    });
+
+    // 2. ブラウズでの移動（minimal → サービスA）→ 隣の行（サービスB）へ移る
+    await user.click(screen.getByTestId(`row-menu-button-${ids.minimal}`));
+    await user.click(screen.getByRole('menuitem', { name: '移動…' }));
+    const picker = within(screen.getByRole('dialog', { name: 'フォルダを選択' }));
+    await user.click(picker.getByTestId(`folder-picker-item-${ids.serviceA}`));
+    await user.click(picker.getByRole('button', { name: '選択' }));
+    await waitFor(() => expect(screen.queryByTestId(`entry-row-${ids.minimal}`)).toBeNull());
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'サービスB を開く' }));
+    });
+
+    // さらにサービスB とサービスA もゴミ箱へ移してゴミ箱に 3 件作る
+    await user.click(screen.getByTestId(`row-menu-button-${ids.serviceB}`));
+    await user.click(screen.getByRole('menuitem', { name: '削除' }));
+    await user.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', { name: 'ゴミ箱に移動' }),
+    );
+    await waitFor(() => expect(screen.queryByTestId(`folder-row-${ids.serviceB}`)).toBeNull());
+
+    await user.click(screen.getByTestId(`row-menu-button-${ids.serviceA}`));
+    await user.click(screen.getByRole('menuitem', { name: '削除' }));
+    await user.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', { name: 'ゴミ箱に移動' }),
+    );
+    await waitFor(() => expect(screen.queryByTestId(`folder-row-${ids.serviceA}`)).toBeNull());
+
+    // ゴミ箱を開く（サービスA, サービスB, personal の順）
+    await user.click(screen.getByRole('button', { name: 'メニュー' }));
+    await user.click(screen.getByRole('menuitem', { name: 'ゴミ箱' }));
+
+    // 3. ゴミ箱での復元（サービスA）→ 隣の行（サービスB）の復元ボタンへ移る
+    const serviceARow = screen.getByTestId(`trash-row-${ids.serviceA}`);
+    await user.click(within(serviceARow).getByRole('button', { name: '復元' }));
+    await waitFor(() => expect(screen.queryByTestId(`trash-row-${ids.serviceA}`)).toBeNull());
+    await waitFor(() => {
+      const serviceBRow = screen.getByTestId(`trash-row-${ids.serviceB}`);
+      expect(document.activeElement).toBe(
+        within(serviceBRow).getByRole('button', { name: '復元' }),
+      );
+    });
+
+    // 4. ゴミ箱での完全削除（サービスB）→ 隣の行（personal）の復元ボタンへ移る
+    const serviceBRow = screen.getByTestId(`trash-row-${ids.serviceB}`);
+    await user.click(within(serviceBRow).getByRole('button', { name: '完全削除' }));
+    const purgePrompt = screen.getByTestId('password-prompt-dialog');
+    await user.type(within(purgePrompt).getByLabelText('マスターパスワード'), 'password1234');
+    await user.click(within(purgePrompt).getByTestId('password-prompt-submit'));
+    await waitFor(() => expect(screen.queryByTestId(`trash-row-${ids.serviceB}`)).toBeNull());
+    await waitFor(() => {
+      const personalRow = screen.getByTestId(`trash-row-${ids.personal}`);
+      expect(document.activeElement).toBe(
+        within(personalRow).getByRole('button', { name: '復元' }),
+      );
+    });
+
+    // 5. ゴミ箱を空にする → 戻るボタンへ移る（空にするボタンが無効化されても body に落ちない）
+    await user.click(screen.getByRole('button', { name: 'ゴミ箱を空にする' }));
+    const prompt = screen.getByTestId('password-prompt-dialog');
+    await user.type(within(prompt).getByLabelText('マスターパスワード'), 'password1234');
+    await user.click(within(prompt).getByTestId('password-prompt-submit'));
+    await waitFor(() => expect(screen.queryByTestId('password-prompt-dialog')).toBeNull());
+    await waitFor(() => expect(screen.getByTestId('trash-empty')).toBeTruthy());
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '戻る' }));
+
+    disconnect();
   });
 });

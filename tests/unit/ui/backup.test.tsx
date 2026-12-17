@@ -227,3 +227,33 @@ test('処理中に Esc を押してもオーバーレイスタックから外れ
   expect(store.browse.getState().backupOpen).toBe(false);
   expect(store.browse.getState().overlayStack).toEqual([]);
 });
+
+test('手順が進んでもフォーカスが body に落ちず次の操作要素へ移る', async () => {
+  await setup();
+  const exportBtn = screen.getByRole('button', { name: '暗号化バックアップを書き出す' });
+  expect(document.activeElement).toBe(exportBtn);
+
+  // 暗号化バックアップ: 認証通過後にバックアップ用パスワード欄へ移る
+  exportBtn.focus();
+  click('暗号化バックアップを書き出す');
+  await auth();
+  expect(document.activeElement).toBe(screen.getByLabelText(label));
+
+  // 書き出し完了後にホームへ戻り、フォーカスが body に落ちない
+  change(label, password);
+  change(label + '（確認）', password);
+  click('書き出す');
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole('button', { name: '暗号化バックアップを書き出す' }),
+    ),
+  );
+
+  // 復元: ファイル選択欄へ移る
+  click('バックアップから復元');
+  expect(document.activeElement).toBe(screen.getByLabelText('バックアップファイル'));
+
+  // 復号成功後: 置き換えボタンへ移る
+  await load();
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: '置き換え' }));
+});

@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -31,6 +32,7 @@ import {
   type OtpParams,
 } from '../../core/types';
 import { createCodeCache } from '../codeCache';
+import { focusable, isFocusLost } from '../focus';
 import { CodeDisplay } from '../components/CodeDisplay';
 import { formatDuplicateEntryWarning, TARGET_NOT_FOUND_MESSAGE } from '../importMessages';
 import type { ImportRequest, PanelStore } from '../store';
@@ -189,6 +191,18 @@ export function ImportDialog({ store, request }: ImportDialogProps) {
     [envDisabled, envInput, envCandidates],
   );
 
+  const formRef = useRef<HTMLFormElement | null>(null);
+  const showDuplicateBanner = Boolean(duplicate && !allowDuplicate);
+  const prevShowDuplicateBanner = useRef(showDuplicateBanner);
+
+  useLayoutEffect(() => {
+    const wasShown = prevShowDuplicateBanner.current;
+    prevShowDuplicateBanner.current = showDuplicateBanner;
+    if (!wasShown || showDuplicateBanner) return;
+    if (!isFocusLost() || !formRef.current) return;
+    focusable(formRef.current)[0]?.focus();
+  }, [showDuplicateBanner]);
+
   if (!vault) return null;
 
   const deepFolderDisplayPath = (() => {
@@ -324,7 +338,7 @@ export function ImportDialog({ store, request }: ImportDialogProps) {
             </IconButton>
           </header>
 
-          <form className={styles.form} onSubmit={handleSubmit} inert={saving}>
+          <form ref={formRef} className={styles.form} onSubmit={handleSubmit} inert={saving}>
             <div className={styles.codeCard} data-testid="import-code-preview">
               <div className={styles.codeMeta}>
                 <span className={styles.codeLabel}>現在のコード</span>

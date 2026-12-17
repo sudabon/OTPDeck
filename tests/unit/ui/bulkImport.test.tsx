@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { countEntries, createEmptyVault } from '../../../src/core/tree';
+import { addEntry, countEntries, createEmptyVault } from '../../../src/core/tree';
 import { ROOT_ID, type FolderNode } from '../../../src/core/types';
 import { Panel } from '../../../src/ui/screens/Panel';
 import { createUnlockedHarness } from './helpers';
@@ -204,6 +204,46 @@ describe('BulkImport (10.1–10.4)', () => {
     });
 
     expect(store.browse.getState().bulkImportResult).toBeNull();
+    disconnect();
+  });
+
+  test('読み込み後に別経路で同じシークレットが追加された場合、保存時にスキップし実際の取り込み件数を表示する', async () => {
+    const { store, setupUser, disconnect } = await createUnlockedHarness(
+      createEmptyVault({ now: 1000 }),
+    );
+    const user = setupUser();
+    render(<Panel store={store} />);
+
+    await user.click(screen.getByRole('button', { name: '追加' }));
+    await user.click(screen.getByRole('menuitem', { name: '一括取り込み' }));
+
+    fireEvent.change(screen.getByLabelText('otpauth URI 一覧（1行に1件）'), {
+      target: {
+        value: [
+          'otpauth://totp/ACME:alice?secret=JBSWY3DPEHPK3PXP&issuer=ACME',
+          'otpauth://totp/GitHub:bob?secret=GEZDGNBVGY3TQOJQ&issuer=GitHub',
+        ].join('\n'),
+      },
+    });
+    await user.click(screen.getByRole('button', { name: '読み込む' }));
+    expect(screen.getByTestId('bulk-counts').textContent).toContain('取り込み可: 2件');
+
+    await act(async () => {
+      await store.repo.mutate((v) =>
+        addEntry(v, ROOT_ID, {
+          name: 'concurrent',
+          otp: { secret: 'JBSWY3DPEHPK3PXP', algorithm: 'SHA1', digits: 6, period: 30 },
+        }),
+      );
+    });
+
+    await user.click(screen.getByRole('button', { name: '取り込む' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('heading', { name: '一括取り込み' })).toBeNull();
+    });
+    expect(countEntries(store.getSnapshot().vault!, ROOT_ID)).toBe(2);
+    expect(screen.getByRole('status').textContent).toContain('1件を取り込みました');
+
     disconnect();
   });
 });

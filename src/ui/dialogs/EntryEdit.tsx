@@ -3,7 +3,7 @@ import { Modal } from './Modal';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { normalizeBase32 } from '../../core/base32';
 import { parsePeriodInput } from '../../core/otpParams';
-import { trash, updateEntry, type EntryPatch } from '../../core/tree';
+import { isOnTree, trash, updateEntry, type EntryPatch } from '../../core/tree';
 import type { Algorithm, EntryNode, NodeId } from '../../core/types';
 import { runEdit } from '../edit/editActions';
 import { sameNodeIgnoringUsage } from '../edit/undoSnapshot';
@@ -36,7 +36,7 @@ export function EntryEdit({ store, entryId, onClose, fallback }: EntryEditProps)
   const vault = snapshot.vault;
   const node = vault?.nodes[entryId];
   const entry: EntryNode | null =
-    node && node.kind === 'entry' && node.deletedAt === undefined ? node : null;
+    vault && node && node.kind === 'entry' && isOnTree(vault, entryId) ? node : null;
 
   const [original] = useState(entry);
   const [name, setName] = useState(() => entry?.name ?? '');

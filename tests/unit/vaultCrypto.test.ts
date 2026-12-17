@@ -51,6 +51,8 @@ test('上限超過の旧版ボールトは明示的な同意なしに鍵を導�
     expect(derive).not.toHaveBeenCalled();
     expect(confirm).toHaveBeenCalledTimes(3);
     expect(confirm).toHaveBeenCalledWith(expect.stringContaining('10000001'));
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('破損または改ざん'));
+    expect(confirm).not.toHaveBeenCalledWith(expect.stringContaining('旧版'));
     expect(JSON.stringify(confirm.mock.calls)).not.toContain(password);
   } finally {
     derive.mockRestore();

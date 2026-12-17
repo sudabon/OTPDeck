@@ -285,4 +285,35 @@ describe('フォルダ作成・名前変更・環境タグ (4.1–4.4)', () => {
 
     disconnect();
   });
+
+  test('フォルダ作成と名前変更を Enter で確定したあともフォーカスが body に落ちない', async () => {
+    const { vault, ids } = createSmallVault();
+    const { store, setupUser, disconnect } = await createUnlockedHarness(vault);
+    const user = setupUser();
+    render(<Panel store={store} />);
+
+    // フォルダ作成を Enter で確定 → 作成したフォルダ行へフォーカスが移る
+    await user.click(screen.getByRole('button', { name: '追加' }));
+    await user.click(screen.getByRole('menuitem', { name: 'フォルダ' }));
+    await user.type(screen.getByTestId('create-folder-input'), '新規サービス{Enter}');
+    await waitFor(() => {
+      expect(document.activeElement).toBe(
+        screen.getByRole('button', { name: '新規サービス を開く' }),
+      );
+    });
+
+    // 名前変更を Enter で確定 → 対象行へフォーカスが戻る
+    await user.click(screen.getByTestId(`row-menu-button-${ids.personal}`));
+    await user.click(screen.getByRole('menuitem', { name: '名前を変更' }));
+    const renameInput = screen.getByTestId('rename-input');
+    await user.clear(renameInput);
+    await user.type(renameInput, 'personal-renamed{Enter}');
+    await waitFor(() => {
+      expect(document.activeElement).toBe(
+        screen.getByRole('button', { name: 'personal-renamed のコードをコピー' }),
+      );
+    });
+
+    disconnect();
+  });
 });

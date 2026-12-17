@@ -374,4 +374,28 @@ describe('ImportDialog (9.1–9.7)', () => {
 
     disconnect();
   });
+
+  test('重複警告で「両方残す」を押したあとフォーカスが body に落ちずフォーム内へ移る', async () => {
+    const { vault, ids } = createSmallVault();
+    const existing = vault.nodes[ids.personal] as EntryNode;
+    const { store, setupUser, disconnect } = await createUnlockedHarness(vault);
+    const user = setupUser();
+    render(<Panel store={store} />);
+
+    store.browse.getState().startImport({
+      otp: { ...existing.otp },
+      issuer: 'ACME',
+      account: 'dup',
+      openedAt: ROOT_ID,
+    });
+
+    const dialog = await screen.findByRole('dialog', { name: '取り込み' });
+    const allowBtn = within(dialog).getByRole('button', { name: '両方残す' });
+    await user.click(allowBtn);
+
+    expect(screen.queryByTestId('duplicate-warning')).toBeNull();
+    expect(document.activeElement).toBe(within(dialog).getByLabelText('サービス'));
+
+    disconnect();
+  });
 });

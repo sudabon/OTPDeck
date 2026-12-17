@@ -9,17 +9,11 @@ const DECODE_MAP: Record<string, number> = Object.fromEntries(
 const INVALID_REMAINDERS = new Set([1, 3, 6]);
 
 export function normalizeBase32(input: string): Result<string, Base32Error> {
-  const normalized = input
-    .toUpperCase()
-    .replace(/[\s-]+/g, '')
-    .replace(/=+$/, '');
-
-  for (let i = 0; i < normalized.length; i++) {
-    const ch = normalized[i];
-    if (ch === undefined || DECODE_MAP[ch] === undefined) {
-      return { ok: false, error: { code: 'INVALID_CHAR' } };
-    }
+  const cleaned = input.replace(/[\s-]+/g, '').replace(/=+$/, '');
+  if (!/^[A-Za-z2-7]*$/.test(cleaned)) {
+    return { ok: false, error: { code: 'INVALID_CHAR' } };
   }
+  const normalized = cleaned.toUpperCase();
 
   const rem = normalized.length % 8;
   if (INVALID_REMAINDERS.has(rem)) {

@@ -33,6 +33,20 @@ describe('normalizeBase32', () => {
       error: { code: 'INVALID_CHAR' },
     });
   });
+
+  test('toUpperCase で ASCII 英字へ変換される非 ASCII 文字を拒否する', () => {
+    for (const input of [
+      'JBSWY3DPEHPK3Pß',
+      'JBSWY3DPEHPK3PXſ',
+      'JBSWY3DPEHPK3PXı',
+      'JBSWY3DPEHPK3Pﬁ',
+    ]) {
+      expect(normalizeBase32(input)).toEqual({
+        ok: false,
+        error: { code: 'INVALID_CHAR' },
+      });
+    }
+  });
 });
 
 describe('decodeBase32', () => {

@@ -192,6 +192,7 @@ test('変更を取りやめても完了しても設定に戻る', async () => {
   await user.type(field(/^新しいパスワード$/), 'updated-password');
   await user.type(field(/新しいパスワード（確認）/), 'updated-password{Enter}');
   await waitFor(() => expect(button('マスターパスワードを変更')).toBeTruthy());
+  expect(screen.getByText('マスターパスワードを変更しました')).toBeTruthy();
   expect(await store.verifyPassword('updated-password')).toBe(true);
   expect(save).not.toHaveBeenCalled();
 });

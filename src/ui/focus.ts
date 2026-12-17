@@ -12,13 +12,22 @@ export function focusable(root: HTMLElement): HTMLElement[] {
   });
 }
 
+export function isFocusLost(): boolean {
+  const active = document.activeElement;
+  if (!active || active === document.body) return true;
+  if (active instanceof HTMLElement) {
+    return !active.isConnected || active.matches(':disabled');
+  }
+  return false;
+}
+
 export function useInitialFocus<T extends HTMLElement>(screen: string | boolean = true) {
   const ref = useRef<T>(null);
   useLayoutEffect(() => {
     const root = ref.current;
     if (!screen || !root) return;
     const target =
-      root.querySelector<HTMLElement>('[data-initial-focus]') ??
+      root.querySelector<HTMLElement>('[data-initial-focus]:not(:disabled)') ??
       root.querySelector<HTMLElement>(
         'input:not(:disabled, [type="hidden"]), textarea:not(:disabled)',
       ) ??
