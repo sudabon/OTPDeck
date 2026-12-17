@@ -32,10 +32,14 @@ test('ドラッグとキー操作で並び順と移動先の親が一致する',
     await expect(panel.getByRole('button', { name: 'second のコードをコピー' })).toBeFocused();
   }
   const initial = await names();
+  // ドラッグ終了から Enter までにタイマーが進まない場合も、操作を取り消せること。
+  await panel.clock.install();
+  await panel.clock.pauseAt(Date.now() + 1_000);
   await drop('entry-row-' + first);
   await expect.poll(names).toEqual(['Work', 'second', 'first']);
   const reordered = await names();
   await panel.getByRole('button', { name: '元に戻す' }).press('Enter');
+  await panel.clock.resume();
   await expect.poll(names).toEqual(initial);
   await focusSecond();
   await key('Alt+ArrowUp');

@@ -30,6 +30,12 @@ export function Toast({ browse }: ToastProps) {
     return () => clearTimeout(timer);
   }, [browse, toast]);
 
+  function runAction() {
+    if (!toast?.action) return;
+    toast.action.onAction();
+    browse.getState().dismissToast(toast.id);
+  }
+
   const region = (
     <div className={styles.region} role="status" aria-live="polite" aria-atomic="true">
       {toast && (
@@ -45,9 +51,12 @@ export function Toast({ browse }: ToastProps) {
             <button
               type="button"
               className={styles.actionButton}
-              onClick={() => {
-                toast.action?.onAction();
-                browse.getState().dismissToast(toast.id);
+              onClick={runAction}
+              onKeyDown={(event) => {
+                // ドロップ直後は dnd-kit が Enter 由来の click も止めるため、キー入力で実行する。
+                if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+                event.preventDefault();
+                if (!event.repeat) runAction();
               }}
             >
               {toast.action.label}
