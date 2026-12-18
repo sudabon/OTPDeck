@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useStore } from 'zustand';
 import { useTopModal } from '../dialogs/Modal';
@@ -7,6 +7,7 @@ import styles from './Toast.module.css';
 
 export interface ToastProps {
   browse: BrowseStore;
+  onDismiss?: () => void;
 }
 
 const TONE_CLASS: Record<ToastTone, string> = {
@@ -18,22 +19,33 @@ const TONE_CLASS: Record<ToastTone, string> = {
   default: '',
 };
 
-export function Toast({ browse }: ToastProps) {
+export function Toast({ browse, onDismiss }: ToastProps) {
   const toast = useStore(browse, (s) => s.toast);
   const topModal = useTopModal(browse);
+  const onDismissRef = useRef(onDismiss);
+
+  useEffect(() => {
+    onDismissRef.current = onDismiss;
+  });
 
   useEffect(() => {
     if (!toast) return;
     const timer = setTimeout(() => {
       browse.getState().dismissToast(toast.id);
+      onDismissRef.current?.();
     }, toast.durationMs);
     return () => clearTimeout(timer);
   }, [browse, toast]);
 
   function runAction() {
     if (!toast?.action) return;
-    toast.action.onAction();
+    const result = toast.action.onAction();
     browse.getState().dismissToast(toast.id);
+    onDismissRef.current?.();
+    void Promise.resolve(result).then(
+      () => onDismissRef.current?.(),
+      () => onDismissRef.current?.(),
+    );
   }
 
   const region = (

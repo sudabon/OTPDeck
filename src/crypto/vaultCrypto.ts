@@ -46,8 +46,17 @@ const keyAAD = encoder.encode('totp-tree:v1:key');
 const dataAAD = encoder.encode('totp-tree:v1:data');
 
 export function assertVaultBlob(value: unknown): asserts value is VaultBlob {
-  const blob = value as Partial<VaultBlob> | null;
-  if (blob?.format !== 'totp-tree-vault' || blob.version !== 1) throw new UnsupportedFormatError();
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new CorruptedVaultError();
+  const blob = value as Partial<VaultBlob>;
+  if (
+    blob.format === 'totp-tree-vault' &&
+    typeof blob.version === 'number' &&
+    Number.isSafeInteger(blob.version) &&
+    blob.version > 1
+  ) {
+    throw new UnsupportedFormatError();
+  }
+  if (blob.format !== 'totp-tree-vault' || blob.version !== 1) throw new CorruptedVaultError();
   const { kdf, rev, data, wrappedKey } = blob;
   if (
     !kdf ||

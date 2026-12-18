@@ -41,17 +41,23 @@ function draw(job: PrintJob) {
 export async function startPrint(jobId: string | null) {
   let cleared = false;
   let timer: ReturnType<typeof setTimeout>;
+  const sessionChanged = chrome.storage?.session?.onChanged;
   function receive(msg: unknown, sender: chrome.runtime.MessageSender) {
     if (isFromExtensionPage(sender) && isMsg(msg) && msg.type === 'VAULT_LOCKED') clear();
+  }
+  function onSessionChanged(changes: Record<string, chrome.storage.StorageChange>) {
+    if (changes.dek && changes.dek.newValue === undefined) clear();
   }
   function clear() {
     cleared = true;
     clearTimeout(timer);
     chrome.runtime.onMessage.removeListener(receive);
+    sessionChanged?.removeListener(onSessionChanged);
     window.removeEventListener('afterprint', clear);
     document.body.replaceChildren('このタブを閉じてください');
   }
   chrome.runtime.onMessage.addListener(receive);
+  sessionChanged?.addListener(onSessionChanged);
   window.addEventListener('afterprint', clear);
   let received = false;
   try {

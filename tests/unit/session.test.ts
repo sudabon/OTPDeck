@@ -1,4 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
+import { logger } from '../../src/logging/logger';
 import {
   getDek,
   getLastActivityAt,
@@ -80,4 +81,24 @@ test('自動ロックの判定前に届いた操作は判定に反映される',
   ]);
   expect(session.remove).not.toHaveBeenCalled();
   expect(notify).not.toHaveBeenCalled();
+});
+
+test('VAULT_LOCKED 通知が失敗しても DEK 削除済みならログに残してロックを完了する', async () => {
+  installSettings();
+  const session = fakeStorage();
+  const lock = fakeLock();
+  const error = new Error('broadcast failed');
+  const notify = vi.fn(async () => {
+    throw error;
+  });
+  const log = vi.spyOn(logger, 'error').mockImplementation(() => {});
+  try {
+    await saveSession(new Uint8Array(32), session, lock);
+    await expect(lockVault(session, notify, lock)).resolves.toBeUndefined();
+    expect(session.values).toEqual({});
+    expect(notify).toHaveBeenCalledWith({ type: 'VAULT_LOCKED' });
+    expect(log).toHaveBeenCalledWith(error);
+  } finally {
+    log.mockRestore();
+  }
 });

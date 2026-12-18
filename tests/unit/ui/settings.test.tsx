@@ -165,20 +165,66 @@ test('不正な値を保存せず欄とエラーを関連付ける。修正と�
   expect(field(/クリップボード/).value).toBe('10');
 });
 
-test('外部変更は下書き以外に反映し、範囲外の値には既定値を使う', async () => {
-  const { user, open, local, save } = await setup();
+test('外部変更は下書き以外に反映し、範囲外の自動ロック時間は警告して保持しつつ最短値で扱う', async () => {
+  const { user, open, local, save, store } = await setup();
   await open();
   await user.clear(field(/2段目/));
   await user.keyboard('編集中');
   await act(() => local.set({ settings: { autoLockMinutes: 2000, levelLabels: ['a', 'b', 'c'] } }));
   expect(field(/2段目/).value).toBe('編集中');
   expect(field(/1段目/).value).toBe('a');
-  expect(field(/自動ロックまで/).value).toBe('15');
+  expect(field(/自動ロックまで/).value).toBe('');
+  expect(store.getSnapshot().settings.autoLockMinutes).toBe(1);
+  expect(screen.getByRole('alert').textContent).toContain('自動ロック時間が不正');
   expect(save).not.toHaveBeenCalled();
   await user.click(field(/自動ロックまで/));
   await user.tab();
-  expect(screen.queryByRole('alert')).toBeNull();
   expect(save).toHaveBeenCalledExactlyOnceWith({ levelLabels: ['a', '編集中', 'c'] }, local);
+  // 無関係な保存では不正な autoLockMinutes を上書きしない
+  expect(local.values.settings).toMatchObject({ autoLockMinutes: 2000 });
+  expect(screen.getByRole('alert').textContent).toContain('自動ロック時間が不正');
+  // 明示的に 1 を入力すれば保存され警告も消える
+  await user.type(field(/自動ロックまで/), '1{Enter}');
+  await waitFor(() => expect(local.values.settings).toMatchObject({ autoLockMinutes: 1 }));
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+test('lockOnScreenLock・showNextCodeWithinSeconds・levelLabels の不正値も警告し再保存で解消する', async () => {
+  const { user, open, local } = await setup();
+  await act(() =>
+    local.set({
+      settings: {
+        lockOnScreenLock: 'invalid',
+        showNextCodeWithinSeconds: 99,
+        levelLabels: ['only-one'],
+      },
+    }),
+  );
+  await open();
+
+  const alerts = screen.getAllByRole('alert').map((el) => el.textContent);
+  expect(alerts).toEqual(
+    expect.arrayContaining([
+      expect.stringContaining('画面ロック設定が不正'),
+      expect.stringContaining('次のコード表示秒数が不正'),
+      expect.stringContaining('階層ラベルが不正'),
+    ]),
+  );
+
+  // 各項目を再保存すると警告がすべて消える
+  await user.click(field(/OSの画面/));
+  await user.type(field(/次のコード/), '5{Enter}');
+  await user.clear(field(/1段目/));
+  await user.type(field(/1段目/), 'サービス{Enter}');
+
+  await waitFor(() => {
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(local.values.settings).toMatchObject({
+      lockOnScreenLock: false,
+      showNextCodeWithinSeconds: 5,
+      levelLabels: ['サービス', '環境', 'ロール'],
+    });
+  });
 });
 
 test('変更を取りやめても完了しても設定に戻る', async () => {

@@ -34,7 +34,11 @@ export function saveSession(
 
 async function clearSession(session: StorageArea, notify: typeof broadcast) {
   await session.remove(['dek', 'lastActivityAt']);
-  await notify({ type: 'VAULT_LOCKED' });
+  try {
+    await notify({ type: 'VAULT_LOCKED' });
+  } catch (error) {
+    logger.error(error);
+  }
 }
 
 // 判定に失敗した場合も、期限が不明なセッションを延長・再開しない。

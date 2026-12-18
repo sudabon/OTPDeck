@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { parseSettingInput, type SettingInputKey } from '../../core/settingsInput';
 import { logger } from '../../logging/logger';
-import type { Settings as Values } from '../../storage/settings';
+import {
+  NO_INVALID_SETTINGS,
+  type InvalidSettings,
+  type Settings as Values,
+} from '../../storage/settings';
 import type { PanelStore } from '../store';
 import { useInitialFocus } from '../focus';
 import { PasswordForm } from './PasswordForm';
@@ -15,26 +19,41 @@ const labels = {
   showNextCodeWithinSeconds: '次のコードを表示する残り秒数（0 で表示しない）',
 };
 
+const invalidMessages = {
+  autoLockMinutes:
+    '保存された自動ロック時間が不正です（安全のため 1 分として扱っています）。1〜1440 の整数を入力してください。',
+  lockOnScreenLock:
+    '保存された画面ロック設定が不正です（安全のためオンとして扱っています）。オン／オフを切り替え直して保存してください。',
+  clipboardClearSeconds: '保存された消去秒数が不正です。0〜600 の整数を入力してください。',
+  showNextCodeWithinSeconds:
+    '保存された次のコード表示秒数が不正です。0〜30 の整数を入力してください。',
+  levelLabels:
+    '保存された階層ラベルが不正です（既定のラベルを表示しています）。ラベルを入力し直してください。',
+};
+
 function Field({
   store,
   name,
   index,
   saved,
   invalid = false,
+  invalidMessage,
+  describedById,
 }: {
   store: PanelStore;
   name: SettingInputKey;
   index?: number;
   saved: string | number;
   invalid?: boolean;
+  invalidMessage?: string;
+  describedById?: string;
 }) {
   const id = 'setting-' + name + (index ?? '');
   const [draft, setDraft] = useState<string>();
   const [error, setError] = useState('');
   const pending = useRef<string | null>(null);
   const hint = name === 'clipboardClearSeconds';
-  const warning =
-    error || (invalid ? '保存された消去秒数が不正です。0〜600 の整数を入力してください。' : '');
+  const warning = error || (invalid && invalidMessage ? invalidMessage : '');
 
   async function commit() {
     if (draft === undefined || draft === pending.current) return;
@@ -45,7 +64,7 @@ function Field({
     }
     setError('');
     const value = parsed.value;
-    if (value === saved && pending.current === null) {
+    if (!invalid && value === saved && pending.current === null) {
       setDraft(undefined);
       return;
     }
@@ -75,7 +94,7 @@ function Field({
         value={draft ?? saved}
         onChange={(event) => {
           const raw = event.target.value;
-          setDraft(raw === String(saved) && pending.current === null ? undefined : raw);
+          setDraft(!invalid && raw === String(saved) && pending.current === null ? undefined : raw);
           setError('');
         }}
         onBlur={() => void commit()}
@@ -85,9 +104,11 @@ function Field({
             void commit();
           }
         }}
-        aria-invalid={warning ? true : undefined}
+        aria-invalid={error || invalid ? true : undefined}
         aria-describedby={
-          [warning && id + '-error', hint && id + '-hint'].filter(Boolean).join(' ') || undefined
+          [warning && id + '-error', !warning && invalid && describedById, hint && id + '-hint']
+            .filter(Boolean)
+            .join(' ') || undefined
         }
       />
       {warning && (
@@ -152,16 +173,24 @@ export function Settings({
   store,
   settings,
   page,
+  invalidSettings,
   invalidClipboardDelay,
 }: {
   store: PanelStore;
   settings: Values;
   page: 'settings' | 'password';
+  invalidSettings?: Partial<InvalidSettings>;
   invalidClipboardDelay?: boolean;
 }) {
   const [error, setError] = useState('');
   const [pendingLock, setPendingLock] = useState<boolean>();
   const screenRef = useInitialFocus<HTMLElement>(page === 'settings');
+  const invalid: InvalidSettings = {
+    ...NO_INVALID_SETTINGS,
+    ...invalidSettings,
+    clipboardClearSeconds: Boolean(invalidSettings?.clipboardClearSeconds ?? invalidClipboardDelay),
+  };
+  const lockWarning = error || (invalid.lockOnScreenLock ? invalidMessages.lockOnScreenLock : '');
   const back = () => store.browse.setState({ settingsPage: 'settings' });
   if (page === 'password') {
     return (
@@ -192,11 +221,19 @@ export function Settings({
       </header>
       <section>
         <h2>セキュリティ</h2>
-        <Field store={store} name="autoLockMinutes" saved={settings.autoLockMinutes} />
+        <Field
+          store={store}
+          name="autoLockMinutes"
+          saved={invalid.autoLockMinutes ? '' : settings.autoLockMinutes}
+          invalid={invalid.autoLockMinutes}
+          invalidMessage={invalidMessages.autoLockMinutes}
+        />
         <label className={styles.check}>
           <input
             type="checkbox"
             checked={pendingLock ?? settings.lockOnScreenLock}
+            aria-invalid={lockWarning ? true : undefined}
+            aria-describedby={lockWarning ? 'setting-lockOnScreenLock-error' : undefined}
             onChange={(event) => {
               const lockOnScreenLock = event.target.checked;
               setError('');
@@ -214,12 +251,17 @@ export function Settings({
           />
           OSの画面ロックで即ロックする
         </label>
-        {error && <p role="alert">{error}</p>}
+        {lockWarning && (
+          <p id="setting-lockOnScreenLock-error" role="alert">
+            {lockWarning}
+          </p>
+        )}
         <Field
           store={store}
           name="clipboardClearSeconds"
-          saved={invalidClipboardDelay ? '' : settings.clipboardClearSeconds}
-          invalid={invalidClipboardDelay}
+          saved={invalid.clipboardClearSeconds ? '' : settings.clipboardClearSeconds}
+          invalid={invalid.clipboardClearSeconds}
+          invalidMessage={invalidMessages.clipboardClearSeconds}
         />
         <button type="button" onClick={() => store.browse.setState({ settingsPage: 'password' })}>
           マスターパスワードを変更
@@ -230,13 +272,28 @@ export function Settings({
         <Field
           store={store}
           name="showNextCodeWithinSeconds"
-          saved={settings.showNextCodeWithinSeconds}
+          saved={invalid.showNextCodeWithinSeconds ? '' : settings.showNextCodeWithinSeconds}
+          invalid={invalid.showNextCodeWithinSeconds}
+          invalidMessage={invalidMessages.showNextCodeWithinSeconds}
         />
         <fieldset>
           <legend>階層ラベル</legend>
           {settings.levelLabels.map((saved, index) => (
-            <Field key={index} store={store} name="levelLabels" index={index} saved={saved} />
+            <Field
+              key={index}
+              store={store}
+              name="levelLabels"
+              index={index}
+              saved={saved}
+              invalid={invalid.levelLabels}
+              describedById="setting-levelLabels-error"
+            />
           ))}
+          {invalid.levelLabels && (
+            <p id="setting-levelLabels-error" role="alert">
+              {invalidMessages.levelLabels}
+            </p>
+          )}
         </fieldset>
       </section>
       <Shortcuts />

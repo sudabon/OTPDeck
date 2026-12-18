@@ -160,13 +160,22 @@ test('保存形式とロック解除、ボールトごとの乱数', async () =>
   expect((await unlockVaultBlob(other, password)).rawDek).not.toEqual(result.rawDek);
 });
 
-test('誤ったパスワードと未対応の形式を拒否する', async () => {
+test('誤ったパスワード、未対応バージョン、破損形式を区別して拒否する', async () => {
   const blob = await create();
   await expect(unlockVaultBlob(blob, 'wrong')).rejects.toBeInstanceOf(WrongPasswordError);
-  for (const change of [{ version: 2 }, { format: 'unknown' }]) {
-    await expect(unlockVaultBlob(Object.assign({}, blob, change), password)).rejects.toBeInstanceOf(
-      UnsupportedFormatError,
-    );
+  await expect(
+    unlockVaultBlob(Object.assign({}, blob, { version: 2 }), password),
+  ).rejects.toBeInstanceOf(UnsupportedFormatError);
+  for (const broken of [
+    null,
+    'invalid',
+    [],
+    {},
+    Object.assign({}, blob, { format: 'unknown' }),
+    Object.assign({}, blob, { version: 0 }),
+    Object.assign({}, blob, { version: '2' }),
+  ]) {
+    expect(() => assertVaultBlob(broken)).toThrow(CorruptedVaultError);
   }
 });
 

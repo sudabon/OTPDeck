@@ -365,19 +365,23 @@ export function Browse({ store, headerActions }: BrowseProps) {
   const handleOpenFolder = useCallback(
     (folderId: NodeId) => {
       store.browse.getState().openFolder(folderId, vault);
+      scheduleFocusFallback([]);
     },
-    [store, vault],
+    [store, vault, scheduleFocusFallback],
   );
 
   const handleGoUp = useCallback(() => {
-    return store.browse.getState().goUp(vault);
-  }, [store, vault]);
+    const prevFolderId = store.browse.getState().goUp(vault);
+    scheduleFocusFallback(prevFolderId ? [`item:${prevFolderId}`] : []);
+    return prevFolderId;
+  }, [store, vault, scheduleFocusFallback]);
 
   const handleNavigate = useCallback(
     (folderId: NodeId) => {
       store.browse.getState().navigateTo(folderId, vault);
+      scheduleFocusFallback([]);
     },
-    [store, vault],
+    [store, vault, scheduleFocusFallback],
   );
 
   const handleCopyEntry = useCallback(
@@ -661,8 +665,10 @@ export function Browse({ store, headerActions }: BrowseProps) {
   );
 
   const handleUndoShortcut = useCallback(() => {
-    void runUndo(store);
-  }, [store]);
+    void runUndo(store).finally(() => {
+      scheduleFocusFallback([]);
+    });
+  }, [store, scheduleFocusFallback]);
 
   // DnD センサー・衝突判定・イベントハンドラ
   const sensors = useSensors(
@@ -994,6 +1000,7 @@ export function Browse({ store, headerActions }: BrowseProps) {
           store={store}
           settings={snapshot.settings}
           page={settingsPage}
+          invalidSettings={snapshot.invalidSettings}
           invalidClipboardDelay={snapshot.invalidClipboardDelay}
         />
         <Toast browse={store.browse} />
@@ -1222,7 +1229,7 @@ export function Browse({ store, headerActions }: BrowseProps) {
       </div>
       {backupOpen && <Backup store={store} vault={vault} />}
       {exportId && <QrExport store={store} vault={vault} id={exportId} close={closeExport} />}
-      <Toast browse={store.browse} />
+      <Toast browse={store.browse} onDismiss={() => scheduleFocusFallback([])} />
 
       {activeImportScreen === 'manual' && (
         <ManualInput

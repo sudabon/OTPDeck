@@ -39,10 +39,12 @@ import { withWebLock, type StorageArea, type StorageListener } from '../storage/
 import { lockVault, resumeSession, saveSession } from '../storage/session';
 import {
   DEFAULT_SETTINGS,
+  NO_INVALID_SETTINGS,
   getCopySettings,
   getSettings,
   readSettings,
   updateSettings,
+  type InvalidSettings,
   type Settings,
 } from '../storage/settings';
 import {
@@ -77,7 +79,7 @@ export type ToastTone = EnvTag | 'default' | 'error';
 
 export interface ToastAction {
   label: string;
-  onAction: () => void;
+  onAction: () => unknown;
 }
 
 export interface ToastState {
@@ -807,6 +809,7 @@ const clipboardWarnings = {
 type PanelState = {
   notice: string | null;
   settings: Settings;
+  invalidSettings: InvalidSettings;
   invalidClipboardDelay: boolean;
   settingsReadFailed: boolean;
   clipboardWarning: string | null;
@@ -865,6 +868,7 @@ export function createPanelStore({
     ...cleared,
     notice: null,
     settings: DEFAULT_SETTINGS,
+    invalidSettings: NO_INVALID_SETTINGS,
     invalidClipboardDelay: false,
     settingsReadFailed: false,
     clipboardWarning: null,
@@ -1041,16 +1045,30 @@ export function createPanelStore({
   }
 
   async function failed(error: unknown) {
-    if (state.status === 'unlocked') lockLocal();
-    if (error instanceof UnsupportedFormatError) {
-      if (error.cause) logger.error(error);
-      publish({ ...state, status: 'unsupported', ...cleared, notice: null });
-      if (error.cause) await lockVault(session, notify, withLock).catch(logUnexpectedError);
+    const isUnsupported = error instanceof UnsupportedFormatError;
+    const isCorrupted = error instanceof CorruptedVaultError;
+    if (!isUnsupported && !isCorrupted && state.status === 'unlocked') {
+      logUnexpectedError(error);
+      browse.getState().showToast({
+        message: errorMessage(error),
+        tone: 'error',
+        durationMs: 4000,
+      });
+      return;
+    }
+    const wasUnlocked = state.status === 'unlocked';
+    if (wasUnlocked) lockLocal();
+    const discardedNotice = wasUnlocked ? state.notice : null;
+    if (isUnsupported) {
+      logger.error(error);
+      publish({ ...state, status: 'unsupported', ...cleared, notice: discardedNotice });
+      await lockVault(session, notify, withLock).catch(logUnexpectedError);
     } else {
       logUnexpectedError(error);
-      const isCorrupted = error instanceof CorruptedVaultError;
       const status = isCorrupted ? 'locked' : 'error';
-      publish({ ...state, status, ...cleared, notice: errorMessage(error) });
+      const base = errorMessage(error);
+      const notice = discardedNotice ? `${base}${discardedNotice}` : base;
+      publish({ ...state, status, ...cleared, notice });
       if (isCorrupted) {
         await lockVault(session, notify, withLock).catch(logUnexpectedError);
       }

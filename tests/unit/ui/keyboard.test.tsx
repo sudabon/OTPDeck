@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { totp } from '../../../src/core/totp';
-import { updateEntry } from '../../../src/core/tree';
+import { createFolder, updateEntry } from '../../../src/core/tree';
 import { ROOT_ID, type EntryNode } from '../../../src/core/types';
 import { Browse } from '../../../src/ui/screens/Browse';
 import { createScaleVault, createSmallVault } from '../../fixtures/vaults';
@@ -320,6 +320,32 @@ describe('キーボード操作 (6.1–6.7)', () => {
       'コピーしました: サービスA / prod / admin',
     );
     expect(screen.getByTestId('toast').getAttribute('data-tone')).toBe('prod');
+
+    disconnect();
+  });
+
+  test('空のフォルダへキーボードで入ったときと、階層 1 から戻るボタンでホームに戻ったときフォーカスを失わない', async () => {
+    const { vault } = createSmallVault();
+    const withEmpty = createFolder(vault, ROOT_ID, '空フォルダ');
+    if (!withEmpty.ok) throw new Error('createFolder failed');
+    const { store, disconnect } = await createUnlockedHarness(withEmpty.value);
+    const user = userEvent.setup();
+    render(<Browse store={store} />);
+
+    // 1. 空フォルダへキーボード（Enter）で入ると検索欄へフォーカスが移る
+    const emptyFolderBtn = screen.getByRole('button', { name: '空フォルダ を開く' });
+    emptyFolderBtn.focus();
+    await user.keyboard('{Enter}');
+    expect(screen.getByText('このフォルダは空です')).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole('searchbox', { name: '検索' }));
+
+    // 2. 階層 1 でヘッダーの「戻る」ボタンを押してホームへ戻ると、ボタンが disabled になってもフォーカスが body に落ちない
+    const backBtn = screen.getByRole('button', { name: '戻る' }) as HTMLButtonElement;
+    backBtn.focus();
+    await user.keyboard('{Enter}');
+    expect(store.browse.getState().currentFolderId).toBe(ROOT_ID);
+    expect(backBtn.disabled).toBe(true);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '空フォルダ を開く' }));
 
     disconnect();
   });

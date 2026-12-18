@@ -9,6 +9,17 @@ export interface Settings {
   levelLabels: [string, string, string];
 }
 
+export type SettingKey = keyof Settings;
+export type InvalidSettings = Record<SettingKey, boolean>;
+
+const SETTING_KEYS: readonly SettingKey[] = [
+  'autoLockMinutes',
+  'lockOnScreenLock',
+  'clipboardClearSeconds',
+  'showNextCodeWithinSeconds',
+  'levelLabels',
+];
+
 export const DEFAULT_SETTINGS: Settings = {
   autoLockMinutes: 15,
   lockOnScreenLock: true,
@@ -17,11 +28,28 @@ export const DEFAULT_SETTINGS: Settings = {
   levelLabels: ['サービス', '環境', 'ロール'],
 };
 
-function integer(key: keyof typeof settingRanges, value: unknown): number {
+export const NO_INVALID_SETTINGS: InvalidSettings = {
+  autoLockMinutes: false,
+  lockOnScreenLock: false,
+  clipboardClearSeconds: false,
+  showNextCodeWithinSeconds: false,
+  levelLabels: false,
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+function isValidInteger(key: keyof typeof settingRanges, value: unknown): value is number {
   const [min, max] = settingRanges[key];
-  return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max
-    ? value
-    : DEFAULT_SETTINGS[key];
+  return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
+}
+
+function integer(key: keyof typeof settingRanges, value: unknown): number {
+  if (isValidInteger(key, value)) return value;
+  // 自動ロック時間は不正値で緩めないよう、未設定時以外は範囲内で厳しい側（最短）へ戻す。
+  if (key === 'autoLockMinutes' && value !== undefined) return settingRanges.autoLockMinutes[0];
+  return DEFAULT_SETTINGS[key];
 }
 
 function isLabels(value: unknown): value is Settings['levelLabels'] {
@@ -33,18 +61,24 @@ function isLabels(value: unknown): value is Settings['levelLabels'] {
 }
 
 export function sanitizeSettings(raw: unknown): Settings {
-  const s = (raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}) as Record<
-    string,
-    unknown
-  >;
   const d = DEFAULT_SETTINGS;
+  if (raw === undefined) {
+    return { ...d, levelLabels: [...d.levelLabels] };
+  }
+  if (!isRecord(raw)) {
+    return {
+      ...d,
+      autoLockMinutes: settingRanges.autoLockMinutes[0],
+      levelLabels: [...d.levelLabels],
+    };
+  }
   return {
-    autoLockMinutes: integer('autoLockMinutes', s.autoLockMinutes),
+    autoLockMinutes: integer('autoLockMinutes', raw.autoLockMinutes),
     lockOnScreenLock:
-      typeof s.lockOnScreenLock === 'boolean' ? s.lockOnScreenLock : d.lockOnScreenLock,
-    clipboardClearSeconds: integer('clipboardClearSeconds', s.clipboardClearSeconds),
-    showNextCodeWithinSeconds: integer('showNextCodeWithinSeconds', s.showNextCodeWithinSeconds),
-    levelLabels: [...(isLabels(s.levelLabels) ? s.levelLabels : d.levelLabels)],
+      typeof raw.lockOnScreenLock === 'boolean' ? raw.lockOnScreenLock : d.lockOnScreenLock,
+    clipboardClearSeconds: integer('clipboardClearSeconds', raw.clipboardClearSeconds),
+    showNextCodeWithinSeconds: integer('showNextCodeWithinSeconds', raw.showNextCodeWithinSeconds),
+    levelLabels: [...(isLabels(raw.levelLabels) ? raw.levelLabels : d.levelLabels)],
   };
 }
 
@@ -52,19 +86,39 @@ export async function getSettings(local: StorageArea = chrome.storage.local): Pr
   return sanitizeSettings((await local.get('settings')).settings);
 }
 
-function rawClipboardClearSeconds(raw: unknown): unknown {
-  return raw && typeof raw === 'object' && !Array.isArray(raw)
-    ? (raw as Record<string, unknown>).clipboardClearSeconds
-    : undefined;
-}
-
 export function readSettings(raw: unknown) {
   const settings = sanitizeSettings(raw);
-  // 旧版の範囲外の値を、利用者が明示的に消去を無効にした設定と区別する。
-  const delay = rawClipboardClearSeconds(raw);
+  let invalidSettings: InvalidSettings;
+  if (raw === undefined) {
+    invalidSettings = { ...NO_INVALID_SETTINGS };
+  } else if (!isRecord(raw)) {
+    invalidSettings = {
+      autoLockMinutes: true,
+      lockOnScreenLock: true,
+      clipboardClearSeconds: true,
+      showNextCodeWithinSeconds: true,
+      levelLabels: true,
+    };
+  } else {
+    invalidSettings = {
+      autoLockMinutes:
+        raw.autoLockMinutes !== undefined &&
+        !isValidInteger('autoLockMinutes', raw.autoLockMinutes),
+      lockOnScreenLock:
+        raw.lockOnScreenLock !== undefined && typeof raw.lockOnScreenLock !== 'boolean',
+      clipboardClearSeconds:
+        raw.clipboardClearSeconds !== undefined &&
+        !isValidInteger('clipboardClearSeconds', raw.clipboardClearSeconds),
+      showNextCodeWithinSeconds:
+        raw.showNextCodeWithinSeconds !== undefined &&
+        !isValidInteger('showNextCodeWithinSeconds', raw.showNextCodeWithinSeconds),
+      levelLabels: raw.levelLabels !== undefined && !isLabels(raw.levelLabels),
+    };
+  }
   return {
     settings,
-    invalidClipboardDelay: delay !== undefined && delay !== settings.clipboardClearSeconds,
+    invalidSettings,
+    invalidClipboardDelay: invalidSettings.clipboardClearSeconds,
   };
 }
 
@@ -79,13 +133,16 @@ export async function updateSettings(
   local: StorageArea = chrome.storage.local,
 ): Promise<void> {
   const { settings: raw } = await local.get('settings');
-  const { settings: current, invalidClipboardDelay } = readSettings(raw);
+  const { settings: current, invalidSettings } = readSettings(raw);
   const sanitized = sanitizeSettings({ ...current, ...partial });
-  // 他の設定を保存したときに、範囲外の消去秒数を黙って無効 (0) へ上書きしない。
-  const preserveInvalidDelay = partial.clipboardClearSeconds === undefined && invalidClipboardDelay;
-  await local.set({
-    settings: preserveInvalidDelay
-      ? { ...sanitized, clipboardClearSeconds: rawClipboardClearSeconds(raw) }
-      : sanitized,
-  });
+  // 他の設定を保存したときに、不正な項目を黙って既定値やフォールバック値へ上書きしない。
+  const next: Record<string, unknown> = { ...sanitized };
+  if (isRecord(raw)) {
+    for (const key of SETTING_KEYS) {
+      if (partial[key] === undefined && invalidSettings[key]) {
+        next[key] = raw[key];
+      }
+    }
+  }
+  await local.set({ settings: next });
 }

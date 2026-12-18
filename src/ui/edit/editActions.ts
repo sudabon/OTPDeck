@@ -151,9 +151,7 @@ export async function runEdit(
       durationMs: EDIT_TOAST_DURATION_MS,
       action: {
         label: '元に戻す',
-        onAction: () => {
-          void runUndo(store);
-        },
+        onAction: () => runUndo(store),
       },
     });
   } else {

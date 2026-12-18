@@ -412,3 +412,80 @@ test('初期化時にセッションの DEK でボールトを復号できない
     log.mockRestore();
   }
 });
+
+test('取り込み作業中に破損や未対応形式を検知しても、取り込み破棄の警告を残して DEK を削除する', async () => {
+  const { panel, local, session, notify } = fixture();
+  const log = vi.spyOn(logger, 'error').mockImplementation(() => {});
+  try {
+    // 1) 破損（null や format 不正）では CorruptedVaultError 扱いとなり破棄警告を併記する
+    const a = panel();
+    const disconnectA = a.connect();
+    await a.setup(password);
+    a.browse.setState({ hasImportDraft: true });
+
+    await local.set({ vault: { format: 'unknown', version: 99 } });
+
+    await vi.waitFor(() => {
+      expect(a.getSnapshot().status).toBe('locked');
+      expect(session.values.dek).toBeUndefined();
+    });
+    expect(a.getSnapshot().notice).toContain('破損');
+    expect(a.getSnapshot().notice).toContain('保存前の取り込みを破棄しました');
+    expect(notify).toHaveBeenCalledWith({ type: 'VAULT_LOCKED' });
+    expect(log).toHaveBeenCalled();
+    disconnectA();
+
+    // 2) 未対応バージョン (format 一致かつ version > 1) では cause なしでもログ記録・DEK 削除し破棄警告を残す
+    log.mockClear();
+    notify.mockClear();
+    local.values.vault = undefined;
+    const b = panel();
+    const disconnectB = b.connect();
+    await b.setup(password);
+    b.browse.setState({ hasImportDraft: true });
+    expect(session.values.dek).toBeDefined();
+
+    await local.set({ vault: { format: 'totp-tree-vault', version: 2 } });
+
+    await vi.waitFor(() => {
+      expect(b.getSnapshot().status).toBe('unsupported');
+      expect(session.values.dek).toBeUndefined();
+    });
+    expect(b.getSnapshot().notice).toContain('保存前の取り込みを破棄しました');
+    expect(notify).toHaveBeenCalledWith({ type: 'VAULT_LOCKED' });
+    expect(log).toHaveBeenCalled();
+    disconnectB();
+  } finally {
+    log.mockRestore();
+  }
+});
+
+test('解除中の一時的な同期エラーではロックせずトーストで知らせる', async () => {
+  const { panel, local, session } = fixture();
+  const log = vi.spyOn(logger, 'error').mockImplementation(() => {});
+  try {
+    const store = panel();
+    const disconnect = store.connect();
+    await store.setup(password);
+    store.browse.setState({ hasImportDraft: true });
+
+    local.get.mockRejectedValueOnce(new Error('transient storage error'));
+    const nextRev = (store.getSnapshot().rev ?? 1) + 1;
+    // 別ウィンドウからの変更通知だけを発生させ、同期読み出しで一時失敗を起こす
+    await local.set({ vault: { ...(local.values.vault as object), rev: nextRev } });
+
+    await vi.waitFor(() => {
+      expect(store.browse.getState().toast).toMatchObject({
+        tone: 'error',
+        message: expect.stringContaining('処理に失敗しました'),
+      });
+    });
+    expect(store.getSnapshot().status).toBe('unlocked');
+    expect(store.browse.getState().hasImportDraft).toBe(true);
+    expect(session.values.dek).toBeDefined();
+    expect(log).toHaveBeenCalled();
+    disconnect();
+  } finally {
+    log.mockRestore();
+  }
+});

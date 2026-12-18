@@ -89,3 +89,48 @@ test.each(['afterprint', 'timeout', 'lock'])('13件のページ分割と消去 %
   else lock('self');
   expect(document.body.innerHTML).toBe('このタブを閉じてください');
 });
+
+test('VAULT_LOCKED が届かなくても session の dek が削除されたら画面を消去する', async () => {
+  vi.useFakeTimers();
+  const items = [
+    {
+      uri: 'otpauth://totp/john?secret=JBSWY3DPEHPK3PXP',
+      issuer: 'a',
+      account: 'john',
+      path: 'a / john',
+      nonStandard: false,
+    },
+  ];
+  const sessionAdd = vi.fn();
+  const sessionRemove = vi.fn();
+  vi.stubGlobal('print', vi.fn());
+  vi.stubGlobal('chrome', {
+    runtime: {
+      id: 'self',
+      getURL: (s: string) => 'chrome-extension://self' + s,
+      onMessage: { addListener: vi.fn(), removeListener: vi.fn() },
+      sendMessage: async () => ({ ok: true, job: { items, exportedAt: 0 } }),
+    },
+    storage: {
+      session: {
+        onChanged: { addListener: sessionAdd, removeListener: sessionRemove },
+      },
+    },
+  });
+  await startPrint('test');
+  vi.advanceTimersByTime(100);
+  expect(document.querySelectorAll('svg')).toHaveLength(1);
+  const onSessionChanged = sessionAdd.mock.calls[0]![0] as (
+    changes: Record<string, chrome.storage.StorageChange>,
+  ) => void;
+
+  // 無関係な変更や dek の書き込みでは消去しない
+  onSessionChanged({ lastActivityAt: { oldValue: 1, newValue: 2 } });
+  onSessionChanged({ dek: { newValue: 'abc' } });
+  expect(document.querySelectorAll('svg')).toHaveLength(1);
+
+  // dek の削除で消去され、リスナーも解除される
+  onSessionChanged({ dek: { oldValue: 'abc', newValue: undefined } });
+  expect(document.body.innerHTML).toBe('このタブを閉じてください');
+  expect(sessionRemove).toHaveBeenCalledWith(onSessionChanged);
+});

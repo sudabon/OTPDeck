@@ -501,4 +501,51 @@ describe('ゴミ箱・削除・完全削除・元に戻す (8.1–8.5, 9.2)', ()
 
     disconnect();
   });
+
+  test('トーストの「元に戻す」と Ctrl+Z による Undo 後もフォーカスが body に落ちない', async () => {
+    const { vault } = createSmallVault();
+    const { store, setupUser, disconnect } = await createUnlockedHarness(vault);
+    const user = setupUser();
+    render(<Panel store={store} />);
+
+    // 1. フォルダ作成 → トーストの「元に戻す」ボタンをキーボードで実行 → フォーカスが body に落ちない
+    await user.click(screen.getByRole('button', { name: '追加' }));
+    await user.click(screen.getByRole('menuitem', { name: 'フォルダ' }));
+    const createInput = screen.getByTestId('create-folder-input');
+    await user.type(createInput, '一時フォルダ{Enter}');
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '一時フォルダ を開く' })).toBeTruthy();
+    });
+
+    const undoButton = within(screen.getByTestId('toast')).getByRole('button', {
+      name: '元に戻す',
+    });
+    undoButton.focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: '一時フォルダ を開く' })).toBeNull();
+    });
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'サービスA を開く' }));
+
+    // 2. 編集モードでフォルダ作成 → 作成したフォルダにフォーカスした状態で Ctrl+Z → 消えてもフォーカスが body に落ちない
+    await user.click(screen.getByRole('button', { name: '編集モード' }));
+    await user.click(screen.getByRole('button', { name: '追加' }));
+    await user.click(screen.getByRole('menuitem', { name: 'フォルダ' }));
+    await user.type(screen.getByTestId('create-folder-input'), '一時フォルダ2{Enter}');
+    const createdBtn = await screen.findByRole('button', { name: '一時フォルダ2 を開く' });
+    createdBtn.focus();
+    expect(document.activeElement).toBe(createdBtn);
+
+    fireEvent.keyDown(createdBtn, { key: 'z', ctrlKey: true });
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: '一時フォルダ2 を開く' })).toBeNull();
+    });
+    await waitFor(() => {
+      expect(document.activeElement).not.toBe(document.body);
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'サービスA' }));
+    });
+
+    disconnect();
+  });
 });

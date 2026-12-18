@@ -113,6 +113,8 @@ export function useKeyboardNavigation({
       if (rows.length > 0) {
         const firstKey = rows[0]!.key;
         rowRefs.current.get(firstKey)?.focus();
+      } else {
+        searchInputRef.current?.focus();
       }
       return;
     }
@@ -122,6 +124,8 @@ export function useKeyboardNavigation({
         rowRefs.current.get(rows[idx]!.key)?.focus();
       } else if (rows.length > 0) {
         rowRefs.current.get(rows[0]!.key)?.focus();
+      } else {
+        searchInputRef.current?.focus();
       }
       return;
     }
@@ -130,9 +134,13 @@ export function useKeyboardNavigation({
       if (idx >= 0) {
         setActiveIndex(idx);
         rowRefs.current.get(pendingFocus.key)?.focus();
+      } else if (rows.length > 0) {
+        rowRefs.current.get(rows[0]!.key)?.focus();
+      } else {
+        searchInputRef.current?.focus();
       }
     }
-  }, [currentFolderId, rows]);
+  }, [currentFolderId, rows, searchInputRef]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {

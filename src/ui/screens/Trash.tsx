@@ -214,7 +214,7 @@ export function Trash({ store, onBack }: TrashProps) {
         )}
       </main>
 
-      <Toast browse={store.browse} />
+      <Toast browse={store.browse} onDismiss={() => scheduleFocusFallback([])} />
 
       {pendingAction && (
         <PasswordPromptDialog
