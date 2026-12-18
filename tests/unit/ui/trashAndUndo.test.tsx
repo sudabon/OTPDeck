@@ -525,6 +525,7 @@ describe('ゴミ箱・削除・完全削除・元に戻す (8.1–8.5, 9.2)', ()
     await waitFor(() => {
       expect(screen.queryByRole('button', { name: '一時フォルダ を開く' })).toBeNull();
     });
+    expect(store.browse.getState().currentFolderId).toBe(ROOT_ID);
     expect(document.activeElement).not.toBe(document.body);
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'サービスA を開く' }));
 

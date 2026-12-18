@@ -347,6 +347,16 @@ describe('キーボード操作 (6.1–6.7)', () => {
     expect(backBtn.disabled).toBe(true);
     expect(document.activeElement).toBe(screen.getByRole('button', { name: '空フォルダ を開く' }));
 
+    // 3. 子要素が既に preventDefault 済みの Enter イベントではフォルダを誤って開かない
+    const prevented = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      bubbles: true,
+      cancelable: true,
+    });
+    prevented.preventDefault();
+    document.activeElement?.dispatchEvent(prevented);
+    expect(store.browse.getState().currentFolderId).toBe(ROOT_ID);
+
     disconnect();
   });
 });

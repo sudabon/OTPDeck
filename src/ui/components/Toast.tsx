@@ -68,6 +68,7 @@ export function Toast({ browse, onDismiss }: ToastProps) {
                 // ドロップ直後は dnd-kit が Enter 由来の click も止めるため、キー入力で実行する。
                 if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
                 event.preventDefault();
+                event.stopPropagation();
                 if (!event.repeat) runAction();
               }}
             >
