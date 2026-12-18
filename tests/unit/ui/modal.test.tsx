@@ -105,3 +105,78 @@ test('モーダル表示中は Toast が最前面の dialog 内に描画され�
   );
   expect(container.contains(screen.getByTestId('toast'))).toBe(true);
 });
+
+test('開いた要素が無効化されていると fallback や背後のモーダル・検索欄へフォーカスを移す', async () => {
+  const browse = createBrowseStore();
+  const trigger = document.createElement('button');
+  const alternative = document.createElement('button');
+  document.body.append(trigger, alternative);
+  trigger.focus();
+
+  const view = render(
+    <Modal browse={browse} label="テスト" className="" fallback={() => alternative}>
+      <button>操作</button>
+    </Modal>,
+  );
+  trigger.disabled = true;
+  view.unmount();
+  await Promise.resolve();
+  expect(document.activeElement).toBe(alternative);
+
+  // fallback が無く背後にモーダルがある場合は背後のモーダルの最初の操作対象へ戻る
+  const nested = render(
+    <div>
+      <Modal browse={browse} label="親モーダル" className="">
+        <button data-autofocus>親の主入力</button>
+        <button disabled>無効ボタン</button>
+      </Modal>
+    </div>,
+  );
+  const disabledInParent = screen.getByRole('button', { name: '無効ボタン' }) as HTMLButtonElement;
+  disabledInParent.disabled = false;
+  disabledInParent.focus();
+  nested.rerender(
+    <div>
+      <Modal browse={browse} label="親モーダル" className="">
+        <button data-autofocus>親の主入力</button>
+        <button disabled>無効ボタン</button>
+      </Modal>
+      <Modal browse={browse} label="子モーダル" className="">
+        <button>子の操作</button>
+      </Modal>
+    </div>,
+  );
+  disabledInParent.disabled = true;
+  nested.rerender(
+    <div>
+      <Modal browse={browse} label="親モーダル" className="">
+        <button data-autofocus>親の主入力</button>
+        <button disabled>無効ボタン</button>
+      </Modal>
+    </div>,
+  );
+  await Promise.resolve();
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: '親の主入力' }));
+  nested.unmount();
+  trigger.remove();
+  alternative.remove();
+  await Promise.resolve();
+
+  // 開いた要素が body かつ背後にモーダルが無い場合は検索欄へ移る
+  expect(document.activeElement).toBe(document.body);
+  const browseView = render(
+    <div data-browse>
+      <input type="search" aria-label="検索" />
+      <Modal browse={browse} label="自動モーダル" className="">
+        <button>閉じる</button>
+      </Modal>
+    </div>,
+  );
+  browseView.rerender(
+    <div data-browse>
+      <input type="search" aria-label="検索" />
+    </div>,
+  );
+  await Promise.resolve();
+  expect(document.activeElement).toBe(screen.getByRole('searchbox', { name: '検索' }));
+});

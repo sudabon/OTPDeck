@@ -14,6 +14,7 @@ export interface ManualInputProps {
   vault: Vault;
   openedAt: NodeId;
   qrFeedback: string | null;
+  fallback?: () => HTMLElement | null;
   onClearQrFeedback: () => void;
   onClose: () => void;
 }
@@ -23,6 +24,7 @@ export function ManualInput({
   vault,
   openedAt,
   qrFeedback,
+  fallback,
   onClearQrFeedback,
   onClose,
 }: ManualInputProps) {
@@ -105,7 +107,7 @@ export function ManualInput({
   };
 
   return (
-    <Modal browse={browse} className={styles.screen} label="手動で追加">
+    <Modal browse={browse} className={styles.screen} label="手動で追加" fallback={fallback}>
       <header className={styles.header}>
         <button type="button" className={styles.backButton} aria-label="戻る" onClick={handleClose}>
           ← 戻る

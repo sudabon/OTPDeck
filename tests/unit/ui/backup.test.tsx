@@ -92,6 +92,19 @@ test('復号失敗、形式、内容エラーでは書き込まない', async ()
   expect(screen.getByText(/このバックアップのバージョンには対応していません/)).toBeTruthy();
   await load({ ...backup, nodes: {} });
   expect(screen.getByText('バックアップの内容を読み込めませんでした')).toBeTruthy();
+  const output = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const decryptSpy = vi
+    .spyOn(crypto.subtle, 'decrypt')
+    .mockRejectedValueOnce(new DOMException('unexpected', 'NotSupportedError'));
+  try {
+    await load();
+    expect(
+      screen.getByText('バックアップの読み込み中に予期しないエラーが発生しました'),
+    ).toBeTruthy();
+  } finally {
+    decryptSpy.mockRestore();
+    output.mockRestore();
+  }
   expect(mutate).not.toHaveBeenCalled();
 });
 test('置き換えの中止・承認、鍵とゴミ箱、undo', async () => {

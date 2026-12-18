@@ -523,7 +523,7 @@ export function Browse({ store, headerActions }: BrowseProps) {
 
   const handleCommitRename = useCallback(
     (node: TreeNode, nextName: string) => {
-      const targetKey = `${renamingRecent ? 'recent' : 'item'}:${node.id}`;
+      const targetKey = `${isSearching ? 'search' : renamingRecent ? 'recent' : 'item'}:${node.id}`;
       store.browse.getState().stopRenaming();
       scheduleFocusFallback([targetKey]);
       if (nextName === node.name) return;
@@ -531,15 +531,17 @@ export function Browse({ store, headerActions }: BrowseProps) {
         scheduleFocusFallback([targetKey]);
       });
     },
-    [store, renamingRecent, scheduleFocusFallback],
+    [store, isSearching, renamingRecent, scheduleFocusFallback],
   );
 
   const handleCancelRename = useCallback(() => {
     const id = store.browse.getState().edit.renaming;
-    const targetKey = id ? `${renamingRecent ? 'recent' : 'item'}:${id}` : null;
+    const targetKey = id
+      ? `${isSearching ? 'search' : renamingRecent ? 'recent' : 'item'}:${id}`
+      : null;
     store.browse.getState().stopRenaming();
     scheduleFocusFallback(targetKey ? [targetKey] : []);
-  }, [store, renamingRecent, scheduleFocusFallback]);
+  }, [store, isSearching, renamingRecent, scheduleFocusFallback]);
 
   const handleSetEnvTag = useCallback(
     (folder: FolderNode, tag: EnvTag | undefined) => {
@@ -1237,6 +1239,7 @@ export function Browse({ store, headerActions }: BrowseProps) {
           vault={vault}
           openedAt={manualOpenedAt}
           qrFeedback={manualQrFeedback}
+          fallback={() => searchInputRef.current}
           onClearQrFeedback={clearManualQrFeedback}
           onClose={() => store.browse.getState().closeManualImport()}
         />
@@ -1251,7 +1254,12 @@ export function Browse({ store, headerActions }: BrowseProps) {
       )}
 
       {pendingImport && (
-        <ImportDialog key={pendingImportSeq} store={store} request={pendingImport} />
+        <ImportDialog
+          key={pendingImportSeq}
+          store={store}
+          request={pendingImport}
+          fallback={() => searchInputRef.current}
+        />
       )}
 
       {editingEntryId && (

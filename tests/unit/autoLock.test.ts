@@ -47,3 +47,60 @@ test('先頭と末尾の操作を10秒間隔で送り、ロック後は送らな
   target.dispatchEvent(new Event('keydown'));
   expect(send).toHaveBeenCalledTimes(4);
 });
+
+test('hidden または pagehide で予約中の ACTIVITY を即時に1回だけ送り、予約が無ければ送らない', () => {
+  vi.useFakeTimers();
+  const doc = Object.assign(new EventTarget(), {
+    visibilityState: 'visible' as DocumentVisibilityState,
+  });
+  const target = Object.assign(new EventTarget(), { document: doc });
+  const send = vi.fn(async () => {});
+  const stop = trackActivity(target, send);
+
+  // 予約が無い状態で hidden / pagehide が起きても余分に送らない
+  doc.visibilityState = 'hidden';
+  doc.dispatchEvent(new Event('visibilitychange'));
+  target.dispatchEvent(new Event('pagehide'));
+  expect(send).not.toHaveBeenCalled();
+
+  // 先頭操作の直後に次の操作が予約された状態で hidden になると即時に送る
+  doc.visibilityState = 'visible';
+  target.dispatchEvent(new Event('pointerdown'));
+  expect(send).toHaveBeenCalledTimes(1);
+  vi.advanceTimersByTime(2_000);
+  target.dispatchEvent(new Event('keydown'));
+  expect(send).toHaveBeenCalledTimes(1);
+
+  // visible のまま visibilitychange が起きても送らない
+  doc.dispatchEvent(new Event('visibilitychange'));
+  expect(send).toHaveBeenCalledTimes(1);
+
+  // hidden で即時送信され、直後の pagehide やタイマー満了では重複送信されない
+  doc.visibilityState = 'hidden';
+  doc.dispatchEvent(new Event('visibilitychange'));
+  expect(send).toHaveBeenCalledTimes(2);
+  target.dispatchEvent(new Event('pagehide'));
+  vi.advanceTimersByTime(10_000);
+  expect(send).toHaveBeenCalledTimes(2);
+
+  // pagehide だけでも予約中なら即時に送る
+  doc.visibilityState = 'visible';
+  target.dispatchEvent(new Event('pointerdown'));
+  expect(send).toHaveBeenCalledTimes(3);
+  vi.advanceTimersByTime(3_000);
+  target.dispatchEvent(new Event('wheel'));
+  target.dispatchEvent(new Event('pagehide'));
+  expect(send).toHaveBeenCalledTimes(4);
+
+  // stop 後は hidden / pagehide でも送らない
+  vi.advanceTimersByTime(10_000);
+  target.dispatchEvent(new Event('pointerdown'));
+  expect(send).toHaveBeenCalledTimes(5);
+  vi.advanceTimersByTime(1_000);
+  target.dispatchEvent(new Event('keydown'));
+  stop();
+  doc.visibilityState = 'hidden';
+  doc.dispatchEvent(new Event('visibilitychange'));
+  target.dispatchEvent(new Event('pagehide'));
+  expect(send).toHaveBeenCalledTimes(5);
+});

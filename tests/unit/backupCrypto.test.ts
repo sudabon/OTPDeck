@@ -237,3 +237,85 @@ test('不正な形のノード（共通・フォルダ・エントリ）を含�
     expect(await read(await seal(v))).toEqual({ ok: false, error: 'INVALID_CONTENT' });
   }
 });
+
+test('復号時の OperationError 以外の例外は UNEXPECTED_ERROR とし、段階と名前だけを記録する', async () => {
+  const output = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const decryptSpy = vi
+    .spyOn(crypto.subtle, 'decrypt')
+    .mockRejectedValueOnce(new DOMException('secret-payload-leak', 'NotSupportedError'));
+  try {
+    const a = await seal();
+    expect(await readBackupForRestore(JSON.stringify(a), 'password')).toEqual({
+      ok: false,
+      error: 'UNEXPECTED_ERROR',
+    });
+    expect(output).toHaveBeenCalledWith('Backup decrypt failed: NotSupportedError');
+    expect(JSON.stringify(output.mock.calls)).not.toContain('secret-payload-leak');
+  } finally {
+    decryptSpy.mockRestore();
+    output.mockRestore();
+  }
+});
+
+test('復号後の不正な JSON と検証段階の予期しない例外を区別し、例外メッセージを出さない', async () => {
+  const output = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    // 1. 復号後の平文が不正な JSON の場合: INVALID_CONTENT で段階と名前だけを記録する
+    const a = await seal();
+    const key = await deriveKek('password', fromBase64(a.kdf.salt), 1000);
+    const enc = new TextEncoder();
+    a.data.ct = toBase64(
+      new Uint8Array(
+        await crypto.subtle.encrypt(
+          {
+            name: 'AES-GCM',
+            iv: fromBase64(a.data.iv),
+            additionalData: enc.encode('totp-tree:v1:backup'),
+          },
+          key,
+          enc.encode('{not-json-secret-value'),
+        ),
+      ),
+    );
+    expect(await readBackupForRestore(JSON.stringify(a), 'password')).toEqual({
+      ok: false,
+      error: 'INVALID_CONTENT',
+    });
+    expect(output).toHaveBeenCalledWith('Backup content parse failed: SyntaxError');
+    expect(JSON.stringify(output.mock.calls)).not.toContain('not-json-secret-value');
+
+    output.mockClear();
+
+    // 2. parseVaultResult 内で予期しない例外が投げられた場合: invalid JSON ではなく validate 段階として記録し UNEXPECTED_ERROR を返す
+    const b = await seal();
+    const origParse = JSON.parse;
+    let parseCount = 0;
+    const parseSpy = vi.spyOn(JSON, 'parse').mockImplementation((...args) => {
+      parseCount++;
+      if (parseCount === 2) {
+        return new Proxy(
+          {},
+          {
+            get() {
+              throw new TypeError('internal-secret-leak');
+            },
+          },
+        );
+      }
+      return origParse(...args);
+    });
+    try {
+      expect(await readBackupForRestore(JSON.stringify(b), 'password')).toEqual({
+        ok: false,
+        error: 'UNEXPECTED_ERROR',
+      });
+    } finally {
+      parseSpy.mockRestore();
+    }
+    expect(output).toHaveBeenCalledWith('Backup validate failed: TypeError');
+    expect(JSON.stringify(output.mock.calls)).not.toContain('internal-secret-leak');
+    expect(JSON.stringify(output.mock.calls)).not.toContain('invalid JSON');
+  } finally {
+    output.mockRestore();
+  }
+});

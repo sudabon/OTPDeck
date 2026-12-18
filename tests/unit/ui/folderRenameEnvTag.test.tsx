@@ -316,4 +316,58 @@ describe('フォルダ作成・名前変更・環境タグ (4.1–4.4)', () => {
 
     disconnect();
   });
+
+  test('複数件ヒットした検索結果で先頭以外の名前変更を確定・取消しても対象行へフォーカスが戻る', async () => {
+    let seq = 0;
+    const ctx = () => ({ now: 1000 + seq, genId: () => `sr-${++seq}` });
+    let v = createEmptyVault(ctx());
+    for (const name of ['app-stg', 'app-dev', 'app-prod']) {
+      v = unwrap(
+        addEntry(
+          v,
+          ROOT_ID,
+          {
+            name,
+            otp: { secret: generateBase32Secret(seq), algorithm: 'SHA1', digits: 6, period: 30 },
+          },
+          undefined,
+          ctx(),
+        ),
+      );
+    }
+    const prodId = 'sr-3';
+    const { store, setupUser, disconnect } = await createUnlockedHarness(v);
+    const user = setupUser();
+    render(<Panel store={store} />);
+
+    const searchInput = screen.getByRole('searchbox', { name: '検索' });
+    await user.type(searchInput, 'app');
+    const results = screen.getByTestId('search-results');
+    expect(within(results).getAllByTestId(/^entry-row-/)).toHaveLength(3);
+
+    // 3件目の名前変更を Esc で取り消しても先頭ではなく3件目へ戻る
+    await user.click(within(results).getByTestId(`row-menu-button-${prodId}`));
+    await user.click(screen.getByRole('menuitem', { name: '名前を変更' }));
+    expect(screen.getByTestId('rename-input')).toBeTruthy();
+    await user.keyboard('{Escape}');
+    await waitFor(() => {
+      expect(document.activeElement).toBe(
+        within(results).getByRole('button', { name: 'app-prod のコードをコピー' }),
+      );
+    });
+
+    // 3件目の名前変更を Enter で確定しても先頭ではなく3件目へ戻る
+    await user.click(within(results).getByTestId(`row-menu-button-${prodId}`));
+    await user.click(screen.getByRole('menuitem', { name: '名前を変更' }));
+    const renameInput = screen.getByTestId('rename-input');
+    await user.clear(renameInput);
+    await user.type(renameInput, 'app-prod-main{Enter}');
+    await waitFor(() => {
+      expect(document.activeElement).toBe(
+        within(results).getByRole('button', { name: 'app-prod-main のコードをコピー' }),
+      );
+    });
+
+    disconnect();
+  });
 });

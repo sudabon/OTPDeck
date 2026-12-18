@@ -1,10 +1,17 @@
 import { useCallback, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
-import { focusable } from '../focus';
+import { focusable, isFocusLost } from '../focus';
 import type { BrowseStore } from '../store';
+
+interface PendingFocusRestore {
+  opener: HTMLElement | null;
+  alternative: (() => HTMLElement | null) | undefined;
+}
 
 interface ModalStack {
   dialogs: HTMLDialogElement[];
   listeners: Set<() => void>;
+  pendingRestores: PendingFocusRestore[];
+  restoreScheduled: boolean;
 }
 
 const modalStacks = new WeakMap<BrowseStore, ModalStack>();
@@ -12,10 +19,59 @@ const modalStacks = new WeakMap<BrowseStore, ModalStack>();
 function getModalStack(browse: BrowseStore): ModalStack {
   let stack = modalStacks.get(browse);
   if (!stack) {
-    stack = { dialogs: [], listeners: new Set() };
+    stack = { dialogs: [], listeners: new Set(), pendingRestores: [], restoreScheduled: false };
     modalStacks.set(browse, stack);
   }
   return stack;
+}
+
+function focusInitial(root: HTMLElement) {
+  const items = focusable(root);
+  (items.find((el) => el.matches('[autofocus], [data-autofocus]')) ?? items[0])?.focus();
+}
+
+function tryFocus(el: HTMLElement | null | undefined, scope: HTMLDialogElement | null): boolean {
+  if (!el || !el.isConnected || el === document.body) return false;
+  if (scope && !scope.contains(el)) return false;
+  if (el.matches(':disabled') || el.closest('[hidden], [inert]')) return false;
+  const style = getComputedStyle(el);
+  if (style.display === 'none' || style.visibility === 'hidden') return false;
+  el.focus();
+  return !isFocusLost() && document.activeElement === el;
+}
+
+function flushFocusRestore(browse: BrowseStore) {
+  const stack = getModalStack(browse);
+  const entries = stack.pendingRestores.splice(0);
+  stack.restoreScheduled = false;
+  const top = getTopModal(browse);
+  if (!isFocusLost() && (!top || top.contains(document.activeElement))) return;
+  for (const entry of entries) {
+    if (tryFocus(entry.opener, top)) return;
+  }
+  for (const entry of entries) {
+    if (tryFocus(entry.alternative?.(), top)) return;
+  }
+  if (top) {
+    focusInitial(top);
+    return;
+  }
+  const search = document.querySelector<HTMLElement>('[data-browse] input[type="search"]');
+  if (tryFocus(search, null)) return;
+  const browseRoot = document.querySelector<HTMLElement>('[data-browse]');
+  if (browseRoot) focusable(browseRoot)[0]?.focus();
+}
+
+function scheduleFocusRestore(
+  browse: BrowseStore,
+  opener: HTMLElement | null,
+  alternative: (() => HTMLElement | null) | undefined,
+) {
+  const stack = getModalStack(browse);
+  stack.pendingRestores.push({ opener, alternative });
+  if (stack.restoreScheduled) return;
+  stack.restoreScheduled = true;
+  queueMicrotask(() => flushFocusRestore(browse));
 }
 
 function registerModal(browse: BrowseStore, dialog: HTMLDialogElement) {
@@ -70,18 +126,13 @@ export function Modal({ browse, label, className, role = 'dialog', fallback, chi
     const alternative = initialFallback.current;
     dialog.showModal();
     const unregisterModal = registerModal(browse, dialog);
-    const items = focusable(dialog);
-    (items.find((el) => el.matches('[autofocus], [data-autofocus]')) ?? items[0])?.focus();
+    focusInitial(dialog);
     return () => {
       unregisterModal();
       dialog.close();
-      if (opener?.isConnected && opener !== document.body) opener.focus();
+      tryFocus(opener, getTopModal(browse));
       // 複数のモーダルが同時に閉じる場合、背後の inert 解除と行の ref の更新を待つ。
-      queueMicrotask(() => {
-        if (document.activeElement !== document.body) return;
-        const target = opener?.isConnected && opener !== document.body ? opener : alternative?.();
-        target?.focus();
-      });
+      scheduleFocusRestore(browse, opener, alternative);
     };
   }, [browse]);
 

@@ -34,7 +34,11 @@ import {
 import { createCodeCache } from '../codeCache';
 import { focusable, isFocusLost } from '../focus';
 import { CodeDisplay } from '../components/CodeDisplay';
-import { formatDuplicateEntryWarning, TARGET_NOT_FOUND_MESSAGE } from '../importMessages';
+import {
+  formatDuplicateEntryWarning,
+  SUPERSEDED_SAVE_FAILED_MESSAGE,
+  TARGET_NOT_FOUND_MESSAGE,
+} from '../importMessages';
 import type { ImportRequest, PanelStore } from '../store';
 import { FolderPicker } from './FolderPicker';
 import styles from './ImportDialog.module.css';
@@ -56,9 +60,10 @@ function resolveFolder(input: FolderChoice, candidates: FolderNode[]): FolderCho
 export interface ImportDialogProps {
   store: PanelStore;
   request: ImportRequest;
+  fallback?: () => HTMLElement | null;
 }
 
-export function ImportDialog({ store, request }: ImportDialogProps) {
+export function ImportDialog({ store, request, fallback }: ImportDialogProps) {
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const vault = snapshot.vault;
   const [serviceLabel, envLabel, roleLabel] = snapshot.settings.levelLabels;
@@ -192,6 +197,7 @@ export function ImportDialog({ store, request }: ImportDialogProps) {
   );
 
   const formRef = useRef<HTMLFormElement | null>(null);
+  const otherLocationButtonRef = useRef<HTMLButtonElement | null>(null);
   const showDuplicateBanner = Boolean(duplicate && !allowDuplicate);
   const prevShowDuplicateBanner = useRef(showDuplicateBanner);
 
@@ -272,6 +278,15 @@ export function ImportDialog({ store, request }: ImportDialogProps) {
     submitting.current = true;
     setSaving(true);
     setSaveError(null);
+    const notifySupersededFailure = () => {
+      if (store.getSnapshot().status === 'unlocked') {
+        store.browse.getState().showToast({
+          message: SUPERSEDED_SAVE_FAILED_MESSAGE,
+          tone: 'error',
+          durationMs: 4000,
+        });
+      }
+    };
     try {
       let outcome: { targetFolderId: NodeId; entryId: NodeId } | null = null;
       const result = await store.repo.mutate((currentVault) => {
@@ -294,8 +309,12 @@ export function ImportDialog({ store, request }: ImportDialogProps) {
         return { ok: true, value: applied.value.vault };
       });
 
-      if (store.browse.getState().pendingImport !== request) return;
+      const isCurrent = store.browse.getState().pendingImport === request;
       if (!result.ok) {
+        if (!isCurrent) {
+          notifySupersededFailure();
+          return;
+        }
         if (result.error.code === 'NOT_FOUND') {
           setSaveError(TARGET_NOT_FOUND_MESSAGE);
         } else {
@@ -305,6 +324,7 @@ export function ImportDialog({ store, request }: ImportDialogProps) {
       }
 
       tempCodeCache.clear();
+      if (!isCurrent) return;
       const browseState = store.browse.getState();
       browseState.clearPendingImport();
       browseState.closeManualImport();
@@ -315,7 +335,11 @@ export function ImportDialog({ store, request }: ImportDialogProps) {
       }
     } catch (error) {
       logger.error(error);
-      setSaveError('保存に失敗しました。もう一度お試しください');
+      if (store.browse.getState().pendingImport !== request) {
+        notifySupersededFailure();
+      } else {
+        setSaveError('保存に失敗しました。もう一度お試しください');
+      }
     } finally {
       submitting.current = false;
       setSaving(false);
@@ -324,7 +348,7 @@ export function ImportDialog({ store, request }: ImportDialogProps) {
 
   return (
     <>
-      <Modal browse={store.browse} className={styles.backdrop} label="取り込み">
+      <Modal browse={store.browse} className={styles.backdrop} label="取り込み" fallback={fallback}>
         <div className={styles.dialog}>
           <header className={styles.header}>
             <h2 className={styles.title}>アカウントを取り込む</h2>
@@ -389,6 +413,7 @@ export function ImportDialog({ store, request }: ImportDialogProps) {
                 <div className={styles.deepTargetRow}>
                   <span className={styles.fieldLabel}>保存先</span>
                   <button
+                    ref={otherLocationButtonRef}
                     type="button"
                     className={styles.linkButton}
                     onClick={() => setPickerOpen(true)}
@@ -465,6 +490,7 @@ export function ImportDialog({ store, request }: ImportDialogProps) {
 
                 <div className={styles.otherLocationRow}>
                   <button
+                    ref={otherLocationButtonRef}
                     type="button"
                     className={styles.linkButton}
                     onClick={() => setPickerOpen(true)}
@@ -618,6 +644,7 @@ export function ImportDialog({ store, request }: ImportDialogProps) {
           store={store}
           initialFolderId={currentInitialPickerFolderId}
           placement={{ kind: 'entry' }}
+          fallback={() => otherLocationButtonRef.current}
           onSelect={handleSelectFolder}
           onCancel={() => setPickerOpen(false)}
         />

@@ -2,7 +2,7 @@ import { parseVaultResult } from '../core/parseVault';
 import type { Result, Vault } from '../core/types';
 import { logger } from '../logging/logger';
 import { fromBase64, toBase64 } from './base64';
-import { assertKdfIterations, deriveKek, DEFAULT_KDF_ITERATIONS } from './kdf';
+import { assertKdfIterations, deriveKek, DEFAULT_KDF_ITERATIONS, MAX_KDF_ITERATIONS } from './kdf';
 import type { VaultBlob } from './vaultCrypto';
 
 type Backup = Pick<VaultBlob, 'kdf' | 'data'> & {
@@ -10,9 +10,42 @@ type Backup = Pick<VaultBlob, 'kdf' | 'data'> & {
   version: 1;
   exportedAt: number;
 };
-type Failure = 'NOT_BACKUP' | 'DECRYPT_FAILED' | 'INVALID_CONTENT';
+type Failure = 'NOT_BACKUP' | 'DECRYPT_FAILED' | 'INVALID_CONTENT' | 'UNEXPECTED_ERROR';
 const encoder = new TextEncoder();
 const additionalData = encoder.encode('totp-tree:v1:backup');
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function errorName(error: unknown): string {
+  if (typeof error === 'object' && error !== null && 'name' in error) {
+    const { name } = error as { name?: unknown };
+    if (typeof name === 'string' && name.length > 0) return name;
+  }
+  return 'UnknownError';
+}
+
+function isOperationError(error: unknown): boolean {
+  return (
+    (error instanceof DOMException && error.name === 'OperationError') ||
+    errorName(error) === 'OperationError'
+  );
+}
+
+function decodeBase64(value: string): Uint8Array<ArrayBuffer> | null {
+  try {
+    return fromBase64(value);
+  } catch (error) {
+    if (
+      (error instanceof Error && error.message === 'Invalid Base64') ||
+      errorName(error) === 'InvalidCharacterError'
+    ) {
+      return null;
+    }
+    throw error;
+  }
+}
 export async function encryptBackup(
   vault: Vault,
   password: string,
@@ -57,51 +90,98 @@ async function readBackup(
   password: string,
   forRestore: boolean,
 ): Promise<Result<Vault, Failure> | { ok: false; error: 'UNSUPPORTED_VERSION' }> {
-  let failure: Failure = 'NOT_BACKUP';
+  let raw: unknown;
   try {
-    const b = JSON.parse(text) as Backup;
-    if (b.format !== 'totp-tree-backup') return { ok: false, error: failure };
-    if (Number.isSafeInteger(b.version) && b.version > 1)
-      return { ok: false, error: 'UNSUPPORTED_VERSION' };
-    if (b.version !== 1) return { ok: false, error: failure };
-    // 復元画面では識別子と版が一致すれば、ヘッダーの不備もファイルの破損として案内する。
-    if (forRestore) failure = 'DECRYPT_FAILED';
-    const { kdf, data } = b;
-    if (
-      !Number.isSafeInteger(b.exportedAt) ||
-      kdf.name !== 'PBKDF2' ||
-      kdf.hash !== 'SHA-256' ||
-      typeof data.ct !== 'string'
-    )
-      return { ok: false, error: failure };
-    assertKdfIterations(kdf.iterations);
-    const salt = fromBase64(kdf.salt),
-      iv = fromBase64(data.iv);
-    if (salt.length !== 16 || iv.length !== 12) return { ok: false, error: failure };
-    failure = 'DECRYPT_FAILED';
-    const key = await deriveKek(password, salt, kdf.iterations);
-    const bytes = new Uint8Array(
-      await crypto.subtle.decrypt(
-        { name: 'AES-GCM', iv, additionalData },
-        key,
-        fromBase64(data.ct),
-      ),
-    );
-    failure = 'INVALID_CONTENT';
-    try {
-      const result = parseVaultResult(
-        JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)),
-      );
-      if (result.ok) return result;
-      logger.error(new Error('Backup validation: ' + result.error.code, { cause: result.error }));
-      if (forRestore && result.error.code === 'UNSUPPORTED_SCHEMA')
-        return { ok: false, error: 'UNSUPPORTED_VERSION' };
-    } finally {
-      bytes.fill(0);
-    }
-  } catch {
-    // JSON のパース例外には外部ファイルの内容が含まれ得る。
-    if (failure === 'INVALID_CONTENT') logger.error('Backup validation: invalid JSON');
+    raw = JSON.parse(text);
+  } catch (error) {
+    if (error instanceof SyntaxError) return { ok: false, error: 'NOT_BACKUP' };
+    logger.error(`Backup parse failed: ${errorName(error)}`);
+    return { ok: false, error: 'UNEXPECTED_ERROR' };
   }
-  return { ok: false, error: failure };
+  if (!isRecord(raw) || raw.format !== 'totp-tree-backup') {
+    return { ok: false, error: 'NOT_BACKUP' };
+  }
+  if (typeof raw.version === 'number' && Number.isSafeInteger(raw.version) && raw.version > 1) {
+    return { ok: false, error: 'UNSUPPORTED_VERSION' };
+  }
+  if (raw.version !== 1) return { ok: false, error: 'NOT_BACKUP' };
+
+  // 復元画面では識別子と版が一致すれば、ヘッダーの不備もファイルの破損として案内する。
+  const headerFailure: Failure = forRestore ? 'DECRYPT_FAILED' : 'NOT_BACKUP';
+  const { kdf, data } = raw;
+  if (
+    typeof raw.exportedAt !== 'number' ||
+    !Number.isSafeInteger(raw.exportedAt) ||
+    !isRecord(kdf) ||
+    !isRecord(data) ||
+    kdf.name !== 'PBKDF2' ||
+    kdf.hash !== 'SHA-256' ||
+    typeof kdf.iterations !== 'number' ||
+    !Number.isInteger(kdf.iterations) ||
+    kdf.iterations < 1 ||
+    kdf.iterations > MAX_KDF_ITERATIONS ||
+    typeof kdf.salt !== 'string' ||
+    typeof data.iv !== 'string' ||
+    typeof data.ct !== 'string'
+  ) {
+    return { ok: false, error: headerFailure };
+  }
+
+  let salt: Uint8Array<ArrayBuffer> | null;
+  let iv: Uint8Array<ArrayBuffer> | null;
+  let ct: Uint8Array<ArrayBuffer> | null;
+  try {
+    salt = decodeBase64(kdf.salt);
+    iv = decodeBase64(data.iv);
+    ct = decodeBase64(data.ct);
+  } catch (error) {
+    logger.error(`Backup header decode failed: ${errorName(error)}`);
+    return { ok: false, error: 'UNEXPECTED_ERROR' };
+  }
+  if (!salt || !iv || salt.length !== 16 || iv.length !== 12) {
+    return { ok: false, error: headerFailure };
+  }
+  if (!ct) return { ok: false, error: 'DECRYPT_FAILED' };
+
+  let bytes: Uint8Array;
+  try {
+    const key = await deriveKek(password, salt, kdf.iterations);
+    bytes = new Uint8Array(
+      await crypto.subtle.decrypt({ name: 'AES-GCM', iv, additionalData }, key, ct),
+    );
+  } catch (error) {
+    if (isOperationError(error)) return { ok: false, error: 'DECRYPT_FAILED' };
+    logger.error(`Backup decrypt failed: ${errorName(error)}`);
+    return { ok: false, error: 'UNEXPECTED_ERROR' };
+  }
+
+  let parsed: unknown;
+  try {
+    try {
+      parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    } catch (error) {
+      // 例外のメッセージには外部ファイルの内容が含まれ得るため、段階と名前だけを記録する。
+      logger.error(`Backup content parse failed: ${errorName(error)}`);
+      if (error instanceof SyntaxError || error instanceof TypeError) {
+        return { ok: false, error: 'INVALID_CONTENT' };
+      }
+      return { ok: false, error: 'UNEXPECTED_ERROR' };
+    }
+  } finally {
+    bytes.fill(0);
+  }
+
+  let result: ReturnType<typeof parseVaultResult>;
+  try {
+    result = parseVaultResult(parsed);
+  } catch (error) {
+    logger.error(`Backup validate failed: ${errorName(error)}`);
+    return { ok: false, error: 'UNEXPECTED_ERROR' };
+  }
+  if (result.ok) return result;
+  logger.error(new Error('Backup validation: ' + result.error.code, { cause: result.error }));
+  if (forRestore && result.error.code === 'UNSUPPORTED_SCHEMA') {
+    return { ok: false, error: 'UNSUPPORTED_VERSION' };
+  }
+  return { ok: false, error: 'INVALID_CONTENT' };
 }

@@ -25,6 +25,7 @@ export interface FolderPickerProps {
   store: PanelStore;
   initialFolderId: NodeId;
   placement: Placement;
+  fallback?: () => HTMLElement | null;
   onSelect: (folderId: NodeId) => void;
   onCancel: () => void;
 }
@@ -33,6 +34,7 @@ export function FolderPicker({
   store,
   initialFolderId,
   placement,
+  fallback,
   onSelect,
   onCancel,
 }: FolderPickerProps) {
@@ -253,7 +255,12 @@ export function FolderPicker({
   };
 
   return (
-    <Modal browse={store.browse} className={styles.backdrop} label="フォルダを選択">
+    <Modal
+      browse={store.browse}
+      className={styles.backdrop}
+      label="フォルダを選択"
+      fallback={fallback}
+    >
       <div className={styles.dialog}>
         <header className={styles.header}>
           <h2 className={styles.title}>フォルダを選択</h2>

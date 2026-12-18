@@ -104,6 +104,113 @@ test('保存中は閉じられず、保存完了時に後続の取り込みを�
   expect(screen.getByLabelText('ロール')).toHaveProperty('value', 'next');
 });
 
+test.each(['not-found', 'exception'] as const)(
+  '保存中に次の取り込みで置き換わったあと失敗するとトーストで通知する (%s)',
+  async (failureKind) => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { store, setupUser } = await createUnlockedHarness();
+    const user = setupUser();
+    store.browse.getState().startImport(request);
+    render(<Panel store={store} />);
+
+    let resolveMutate!: (value: {
+      ok: false;
+      error: { code: 'NOT_FOUND'; nodeId: string };
+    }) => void;
+    let rejectMutate!: (reason: Error) => void;
+    const pendingMutate = new Promise<{ ok: false; error: { code: 'NOT_FOUND'; nodeId: string } }>(
+      (resolve, reject) => {
+        resolveMutate = resolve;
+        rejectMutate = reject;
+      },
+    );
+    vi.spyOn(store.repo, 'mutate').mockReturnValueOnce(
+      pendingMutate as ReturnType<typeof store.repo.mutate>,
+    );
+
+    const dialog = screen.getByRole('dialog', { name: '取り込み' });
+    await user.click(within(dialog).getByRole('button', { name: '保存' }));
+
+    const next = { ...request, account: 'next' };
+    act(() => store.browse.getState().startImport(next));
+
+    await act(async () => {
+      if (failureKind === 'not-found') {
+        resolveMutate({ ok: false, error: { code: 'NOT_FOUND', nodeId: 'missing' } });
+      } else {
+        rejectMutate(new Error('storage write failed'));
+      }
+      await pendingMutate.catch(() => {});
+    });
+
+    expect(store.browse.getState().pendingImport).toBe(next);
+    expect(screen.getByTestId('toast').textContent).toContain('前の取り込みを保存できませんでした');
+    consoleError.mockRestore();
+  },
+);
+
+test('モーダルを閉じたときに開いた要素が無効・再生成・body でもフォーカスが body に落ちない', async () => {
+  let seq = 0;
+  const ctx = () => ({ now: 1000 + seq, genId: () => `f-${++seq}` });
+  let v = createEmptyVault(ctx());
+  v = unwrap(createFolder(v, ROOT_ID, 'サービスA', undefined, undefined, ctx())); // f-1
+  v = unwrap(createFolder(v, 'f-1', 'prod', undefined, 'prod', ctx())); // f-2
+  v = unwrap(createFolder(v, 'f-2', '管理系', undefined, undefined, ctx())); // f-3
+
+  const { store, setupUser, disconnect } = await createUnlockedHarness(v);
+  const user = setupUser();
+  render(<Panel store={store} />);
+
+  // 1. 手動入力で「次へ」を押してボタンが無効になった状態で取り込みダイアログをキャンセル → 手動入力の入力欄へ戻る
+  await user.click(screen.getByRole('button', { name: '追加' }));
+  await user.click(screen.getByRole('menuitem', { name: '手動で追加' }));
+  const manualDialog = screen.getByRole('dialog', { name: '手動で追加' });
+  const textarea = within(manualDialog).getByRole('textbox');
+  await user.type(textarea, 'JBSWY3DPEHPK3PXP');
+  await user.click(within(manualDialog).getByRole('button', { name: '次へ' }));
+  const importDialog = await screen.findByRole('dialog', { name: '取り込み' });
+  await user.click(within(importDialog).getByRole('button', { name: 'キャンセル' }));
+  await waitFor(() => {
+    expect(screen.queryByRole('dialog', { name: '取り込み' })).toBeNull();
+    expect(document.activeElement).toBe(textarea);
+  });
+  await user.click(within(manualDialog).getByRole('button', { name: 'キャンセル' }));
+
+  // 2. 取り込みダイアログの「その他の場所…」から深さ3を選びボタンが再生成されても、新しいボタンへフォーカスが戻る
+  act(() => {
+    store.browse.getState().startImport(request);
+  });
+  const importDialog2 = await screen.findByRole('dialog', { name: '取り込み' });
+  await user.click(within(importDialog2).getByRole('button', { name: 'その他の場所…' }));
+  const picker = screen.getByRole('dialog', { name: 'フォルダを選択' });
+  await user.click(within(picker).getByRole('button', { name: 'サービスA を展開' }));
+  await user.click(within(picker).getByRole('button', { name: 'prod を展開' }));
+  await user.click(within(picker).getByTestId('folder-picker-item-f-3'));
+  await user.click(within(picker).getByRole('button', { name: '選択' }));
+  await waitFor(() => {
+    expect(screen.queryByRole('dialog', { name: 'フォルダを選択' })).toBeNull();
+    expect(document.activeElement).toBe(
+      within(importDialog2).getByRole('button', { name: 'その他の場所…' }),
+    );
+  });
+  await user.click(within(importDialog2).getByRole('button', { name: 'キャンセル' }));
+
+  // 3. activeElement が body の状態で取り込みダイアログが開いて閉じても、検索欄へフォーカスが移る
+  (document.activeElement as HTMLElement | null)?.blur();
+  expect(document.activeElement).toBe(document.body);
+  act(() => {
+    store.browse.getState().startImport(request);
+  });
+  const importDialog3 = await screen.findByRole('dialog', { name: '取り込み' });
+  await user.click(within(importDialog3).getByRole('button', { name: 'キャンセル' }));
+  await waitFor(() => {
+    expect(screen.queryByRole('dialog', { name: '取り込み' })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('searchbox', { name: '検索' }));
+  });
+
+  disconnect();
+});
+
 describe('ImportDialog (9.1–9.7)', () => {
   test('9.1–9.4 階層ラベル変更、詳細欄（桁数変更で即再計算・周期0で無効）、コンボボックス、その他の場所、保存後ハイライトと sourceOrigin', async () => {
     const fixedNow = 1_700_000_000_000;
