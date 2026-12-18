@@ -151,6 +151,26 @@ describe('createEmptyVault & checkInvariants', () => {
     );
   });
 
+  test('同じフォルダ内で子が重複している場合は DUPLICATE_CHILD を報告する', () => {
+    const vault = createEmptyVault();
+    (vault.nodes[ROOT_ID] as FolderNode).children = ['a', 'a'];
+    vault.nodes.a = makeFolder('a', ROOT_ID);
+    expect(checkInvariants(vault)).toMatchObject([{ code: 'DUPLICATE_CHILD', nodeId: 'a' }]);
+    expect(() => assertInvariants(vault)).toThrow(/DUPLICATE_CHILD/);
+  });
+
+  test('異なるフォルダが同じ子を持つ場合は DUPLICATE_CHILD を報告する', () => {
+    const vault = createEmptyVault();
+    (vault.nodes[ROOT_ID] as FolderNode).children = ['a', 'b'];
+    vault.nodes.a = makeFolder('a', ROOT_ID, ['c']);
+    vault.nodes.b = makeFolder('b', ROOT_ID, ['c']);
+    vault.nodes.c = makeFolder('c', 'a');
+    expect(checkInvariants(vault)).toContainEqual(
+      expect.objectContaining({ code: 'DUPLICATE_CHILD', nodeId: 'c' }),
+    );
+    expect(() => assertInvariants(vault)).toThrow(/DUPLICATE_CHILD/);
+  });
+
   test('親の子の並びにないノードを違反として報告する', () => {
     const vault = createEmptyVault({ now: 1 });
     vault.nodes['f1'] = makeFolder('f1', ROOT_ID);

@@ -85,6 +85,20 @@ test('最後のコピーから数え直す', async ({ panel, sw }) => {
   await expect.poll(read, { timeout: 6500 }).toBe('');
 });
 
+test('0秒に変更して再コピーしても元の予約で消去する', async ({ panel, sw }) => {
+  const { copy, read } = await prepare(panel);
+  await addEntryViaUi(panel, 'second');
+  await setSeconds(panel, 5);
+  await copy();
+  await expect.poll(() => contexts(sw)).toHaveLength(1);
+  const [first] = await contexts(sw);
+  await setSeconds(panel, 0);
+  await copy('second');
+  expect(await read()).toMatch(/^\d{6}$/);
+  expect((await contexts(sw))[0]?.documentId).toBe(first!.documentId);
+  await expect.poll(read, { timeout: 7000 }).toBe('');
+});
+
 for (const action of ['パネルを閉じる', 'ロック', '0秒に変更', '別の内容をコピー']) {
   test(action + '操作の後も消去する', async ({ panel }) => {
     const { copy, read, other } = await prepare(panel);

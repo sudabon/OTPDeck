@@ -85,6 +85,26 @@ test('形式検証', async () => {
   ])
     expect(await read({ ...a, ...patch })).toEqual(fail);
 });
+test('復元時は形式と版が一致するヘッダーの破損を復号失敗として扱う', async () => {
+  const a = await seal();
+  for (const patch of [
+    { exportedAt: null },
+    { kdf: null },
+    { kdf: { ...a.kdf, iterations: 0 } },
+    { kdf: { ...a.kdf, iterations: 10000001 } },
+    { kdf: { ...a.kdf, salt: '!' } },
+    { kdf: { ...a.kdf, salt: '' } },
+    { data: { ...a.data, iv: '!' } },
+    { data: { ...a.data, iv: '' } },
+    { data: { ...a.data, ct: null } },
+  ]) {
+    const text = JSON.stringify({ ...a, ...patch });
+    expect(await readBackupForRestore(text, 'password')).toEqual({
+      ok: false,
+      error: 'DECRYPT_FAILED',
+    });
+  }
+});
 test('復元時はボールトの新しい内部スキーマと破損を区別する', async () => {
   const blob = await seal(Object.assign(structuredClone(vault), { schemaVersion: 2 }));
   expect(await readBackupForRestore(JSON.stringify(blob), 'password')).toEqual({

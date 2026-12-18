@@ -62,7 +62,7 @@ export function assertVaultBlob(value: unknown): asserts value is VaultBlob {
     !kdf ||
     kdf.name !== 'PBKDF2' ||
     kdf.hash !== 'SHA-256' ||
-    // 形式検証では 32 ビット上限までを受け付け、鍵を導出する直前に unwrap で処理量を制限する。
+    // 既存ボールトは符号なし 32 ビットの範囲まで受け付ける。MAX_KDF_ITERATIONS を超える場合は unwrap で利用者の承認を求める。
     !Number.isSafeInteger(kdf.iterations) ||
     kdf.iterations < 1 ||
     kdf.iterations > 0xffffffff ||

@@ -33,11 +33,15 @@ export function saveSession(
 }
 
 async function clearSession(session: StorageArea, notify: typeof broadcast) {
-  await session.remove(['dek', 'lastActivityAt']);
   try {
-    await notify({ type: 'VAULT_LOCKED' });
-  } catch (error) {
-    logger.error(error);
+    await session.remove(['dek', 'lastActivityAt']);
+  } finally {
+    // 削除に失敗して onChanged が届かない場合も、各画面の復号済みデータを破棄させる。
+    try {
+      await notify({ type: 'VAULT_LOCKED' });
+    } catch (error) {
+      logger.error(error);
+    }
   }
 }
 

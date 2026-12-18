@@ -89,6 +89,22 @@ test.each([-60_000, 60_000])(
   },
 );
 
+test('自動ロックで鍵の削除に失敗してもパネルに通知し、削除エラーを記録する', async () => {
+  const { alarm, session, sendMessage } = startWorker();
+  session.values.lastActivityAt = Date.now() - 15 * 60_000;
+  session.values.dek = 'AAAA';
+  const error = new Error('session failure');
+  session.remove.mockRejectedValueOnce(error);
+  const log = vi.spyOn(logger, 'error').mockImplementation(() => {});
+  try {
+    await alarm({ name: 'autolock' });
+    expect(sendMessage).toHaveBeenCalledExactlyOnceWith({ type: 'VAULT_LOCKED' });
+    expect(log).toHaveBeenCalledWith(error);
+  } finally {
+    log.mockRestore();
+  }
+});
+
 test('画面ロック時は設定を毎回読み直し、有効なときだけ削除・通知する', async () => {
   const { local, idle, session, sendMessage } = startWorker();
   await local.set({ settings: { lockOnScreenLock: false } });

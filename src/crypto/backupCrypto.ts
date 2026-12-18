@@ -55,17 +55,19 @@ export function readBackupForRestore(text: string, password: string) {
 async function readBackup(
   text: string,
   password: string,
-  reportUnsupportedSchema: boolean,
+  forRestore: boolean,
 ): Promise<Result<Vault, Failure> | { ok: false; error: 'UNSUPPORTED_VERSION' }> {
   let failure: Failure = 'NOT_BACKUP';
   try {
     const b = JSON.parse(text) as Backup;
-    if (b.format === 'totp-tree-backup' && Number.isSafeInteger(b.version) && b.version > 1)
+    if (b.format !== 'totp-tree-backup') return { ok: false, error: failure };
+    if (Number.isSafeInteger(b.version) && b.version > 1)
       return { ok: false, error: 'UNSUPPORTED_VERSION' };
+    if (b.version !== 1) return { ok: false, error: failure };
+    // 復元画面では識別子と版が一致すれば、ヘッダーの不備もファイルの破損として案内する。
+    if (forRestore) failure = 'DECRYPT_FAILED';
     const { kdf, data } = b;
     if (
-      b.format !== 'totp-tree-backup' ||
-      b.version !== 1 ||
       !Number.isSafeInteger(b.exportedAt) ||
       kdf.name !== 'PBKDF2' ||
       kdf.hash !== 'SHA-256' ||
@@ -92,7 +94,7 @@ async function readBackup(
       );
       if (result.ok) return result;
       logger.error(new Error('Backup validation: ' + result.error.code, { cause: result.error }));
-      if (reportUnsupportedSchema && result.error.code === 'UNSUPPORTED_SCHEMA')
+      if (forRestore && result.error.code === 'UNSUPPORTED_SCHEMA')
         return { ok: false, error: 'UNSUPPORTED_VERSION' };
     } finally {
       bytes.fill(0);

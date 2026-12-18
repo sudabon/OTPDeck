@@ -1010,8 +1010,8 @@ export function createPanelStore({
         : null;
     browse.getState().reset();
     if (state.status === 'loading') {
-      // 起動処理を無効にした場合も、ボールトの有無に応じた画面に進める。
-      void initialize();
+      // ロック通知後は削除できなかった鍵で再開せず、ボールトの有無だけを確認する。
+      void loadInitialState(null, false);
       return;
     }
     if (state.status !== 'unlocked') return;
@@ -1040,8 +1040,20 @@ export function createPanelStore({
     } finally {
       clearTimeout(timeout);
     }
-    await lockVault(session, notify, withLock);
-    lockLocal();
+    let sessionCleared = false;
+    try {
+      await lockVault(session, notify, withLock);
+      sessionCleared = true;
+    } finally {
+      lockLocal();
+      if (state.status === 'locked') {
+        const warning = 'セッションに鍵が残っている可能性があります。ブラウザを終了してください。';
+        // 再試行後も取り込み破棄などの案内は残す。
+        const otherNotice = state.notice?.replace(warning, '') || null;
+        const notice = sessionCleared ? otherNotice : warning + (otherNotice ?? '');
+        if (notice !== state.notice) publish({ ...state, notice });
+      }
+    }
   }
 
   async function failed(error: unknown) {
@@ -1110,6 +1122,10 @@ export function createPanelStore({
 
   // 起動・他のパネルの解除・新規作成時に保存済みの状態と同期する。
   function initialize(notice: string | null = null) {
+    return loadInitialState(notice, true);
+  }
+
+  function loadInitialState(notice: string | null, resume: boolean) {
     const start = generation;
     if (state.status === 'error') publish({ ...state, status: 'loading', notice: null });
     void loadSettings();
@@ -1121,7 +1137,7 @@ export function createPanelStore({
         publish({ ...state, status: 'setup', ...cleared, notice });
         return;
       }
-      const raw = await resumeSession(session, local, withLock, notify);
+      const raw = resume ? await resumeSession(session, local, withLock, notify) : null;
       try {
         if (start !== generation) return;
         if (!raw) {

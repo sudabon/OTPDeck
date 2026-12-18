@@ -29,7 +29,7 @@ function fixture() {
   const local = fakeStorage();
   const session = fakeStorage();
   const withLock = fakeLock();
-  const notify = vi.fn(async () => {});
+  const notify = vi.fn<(msg: unknown) => Promise<void>>().mockResolvedValue(undefined);
   const panel = (iterations = 1000) =>
     createPanelStore({ local, session, withLock, iterations, notify });
   return { panel, local, session, messages, notify };
@@ -284,14 +284,51 @@ test('セットアップの保存とロックが重なった場合は解除せ�
   expect(a.getSnapshot().status).toBe('locked');
 });
 
-test('session.remove に失敗した場合、手動ロックは失敗として伝播し画面だけロック表示にしない', async () => {
-  const { panel, session } = fixture();
+test('鍵を削除できなくても手動ロックで復号済みデータを破棄し、他のパネルに通知してエラーを返す', async () => {
+  const { panel, session, notify, messages } = fixture();
   const a = panel();
   await a.setup(password);
-  session.remove.mockRejectedValueOnce(new Error('session failure'));
-  await expect(a.lockNow()).rejects.toThrow('session failure');
-  expect(a.getSnapshot().status).toBe('unlocked');
+  const b = panel();
+  await b.initialize();
+  expect(b.getSnapshot().status).toBe('unlocked');
+  const disconnect = b.connect();
+  notify.mockImplementationOnce(async (msg) => {
+    for (const fn of messages) fn(msg, { id: 'self', url: origin + '/sidepanel.html' });
+  });
+  const error = new Error('session failure');
+  a.browse.setState({ hasImportDraft: true });
+  session.remove.mockRejectedValueOnce(error);
+  await expect(a.lockNow()).rejects.toBe(error);
   expect(session.values.dek).toBeDefined();
+  expect(a.getSnapshot().notice).toContain('鍵が残っている可能性');
+  expect(a.getSnapshot().notice).toContain('取り込みを破棄');
+  expect(notify).toHaveBeenCalledExactlyOnceWith({ type: 'VAULT_LOCKED' });
+  for (const store of [a, b])
+    expect(store.getSnapshot()).toMatchObject({
+      status: 'locked',
+      vault: null,
+      dek: null,
+      rev: null,
+    });
+  await a.lockNow();
+  expect(session.values.dek).toBeUndefined();
+  expect(a.getSnapshot().notice).not.toContain('鍵が残っている可能性');
+  expect(a.getSnapshot().notice).toContain('取り込みを破棄');
+  disconnect();
+});
+
+test('起動中にロック通知を受けたら削除に失敗したセッションの鍵で再開しない', async () => {
+  const { panel, messages } = fixture();
+  await panel().setup(password);
+  const b = panel();
+  const disconnect = b.connect();
+  const starting = b.initialize();
+  for (const fn of messages)
+    fn({ type: 'VAULT_LOCKED' }, { id: 'self', url: origin + '/background.js' });
+  await starting;
+  await vi.waitFor(() => expect(b.getSnapshot().status).toBe('locked'));
+  expect(b.getSnapshot().dek).toBeNull();
+  disconnect();
 });
 
 test('パスワード解除の途中でロックされた場合、DEK を session に書き戻さずロック状態を保つ', async () => {
