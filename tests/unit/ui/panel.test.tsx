@@ -117,3 +117,21 @@ test('jsdom 環境で Panel コンポーネントを描画できる', () => {
   render(<Panel store={store} />);
   expect(screen.getByRole('status').textContent).toBe('読み込み中…');
 });
+
+test('取り込み破棄の警告はロック解除後も表示され、閉じるボタンで消せる', async () => {
+  const { store, setupUser, disconnect } = await createUnlockedHarness();
+  const user = setupUser();
+  render(<Panel store={store} />);
+
+  store.browse.setState({ hasImportDraft: true });
+  await store.lockNow();
+  expect(await screen.findByTestId('import-warning')).toBeTruthy();
+
+  await store.unlock('password1234');
+  const warning = await screen.findByTestId('import-warning');
+  expect(warning.textContent).toContain('保存前の取り込みを破棄しました');
+
+  await user.click(screen.getByRole('button', { name: '取り込みの警告を閉じる' }));
+  expect(screen.queryByTestId('import-warning')).toBeNull();
+  disconnect();
+});

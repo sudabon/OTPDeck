@@ -12,6 +12,15 @@ interface RankedHit {
   order: number;
 }
 
+export function normalizeSearchQuery(query: string): string {
+  return query
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((token) => token.length > 0)
+    .join(' ');
+}
+
 export function search(v: Vault, query: string): SearchHit[] {
   const tokens = query
     .toLowerCase()

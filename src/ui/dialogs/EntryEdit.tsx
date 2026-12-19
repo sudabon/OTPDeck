@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import { normalizeBase32 } from '../../core/base32';
 import { parsePeriodInput } from '../../core/otpParams';
 import { isOnTree, trash, updateEntry, type EntryPatch } from '../../core/tree';
-import type { Algorithm, EntryNode, NodeId } from '../../core/types';
+import { ALGORITHMS, type Algorithm, type EntryNode, type NodeId } from '../../core/types';
 import { runEdit } from '../edit/editActions';
 import { sameNodeIgnoringUsage } from '../edit/undoSnapshot';
 import {
@@ -28,7 +28,6 @@ export interface EntryEditProps {
   onClose: () => void;
 }
 
-const ALGORITHMS: readonly Algorithm[] = ['SHA1', 'SHA256', 'SHA512'];
 const DIGITS_OPTIONS: readonly (6 | 7 | 8)[] = [6, 7, 8];
 
 export function EntryEdit({ store, entryId, onClose, fallback }: EntryEditProps) {

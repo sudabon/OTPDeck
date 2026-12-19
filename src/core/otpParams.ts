@@ -1,10 +1,10 @@
 import { normalizeBase32 } from './base32';
-import type { Algorithm, OtpParams } from './types';
+import { ALGORITHMS, type Algorithm, type OtpParams } from './types';
 
 const DIGITS_ONLY_RE = /^\d+$/;
 
 export function isValidAlgorithm(value: unknown): value is Algorithm {
-  return value === 'SHA1' || value === 'SHA256' || value === 'SHA512';
+  return typeof value === 'string' && (ALGORITHMS as readonly string[]).includes(value);
 }
 
 export function isValidDigits(value: unknown): value is 6 | 7 | 8 {

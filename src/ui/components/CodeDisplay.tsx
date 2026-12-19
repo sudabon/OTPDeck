@@ -218,21 +218,38 @@ export function renderCodeDisplay(
     );
   }
 
+  const reserveNextSlot = showNextWithin > 0;
+  const [nextPlaceholderFirst, nextPlaceholderSecond] = codePlaceholder(entry.otp.digits);
+
   return (
     <span
       className={styles.wrapper}
       onClick={omitWrapperClick ? undefined : () => onCopy(entry.id)}
     >
-      {showNext ? (
+      {reserveNextSlot ? (
         <span className={styles.codeStack}>
           {currentCodeEl}
-          <NextCodeButton
-            entry={entry}
-            path={path}
-            currentCounter={currentCounter}
-            codeCache={codeCache}
-            onCopyNext={onCopyNext}
-          />
+          {showNext ? (
+            <NextCodeButton
+              entry={entry}
+              path={path}
+              currentCounter={currentCounter}
+              codeCache={codeCache}
+              onCopyNext={onCopyNext}
+            />
+          ) : (
+            <span
+              className={`${styles.nextCode} ${styles.nextCodePlaceholder}`}
+              aria-hidden="true"
+              data-testid="next-code-placeholder"
+            >
+              <span>次</span>
+              <span className={styles.nextCodeDigits}>
+                <span>{nextPlaceholderFirst}</span>
+                <span>{nextPlaceholderSecond}</span>
+              </span>
+            </span>
+          )}
         </span>
       ) : (
         currentCodeEl

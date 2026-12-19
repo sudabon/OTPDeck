@@ -135,7 +135,8 @@ export async function updateSettings(
   const { settings: raw } = await local.get('settings');
   const { settings: current, invalidSettings } = readSettings(raw);
   const sanitized = sanitizeSettings({ ...current, ...partial });
-  // 他の設定を保存したときに、不正な項目を黙って既定値やフォールバック値へ上書きしない。
+  // 保存済みの設定がオブジェクトなら、他の設定を保存したときに不正な項目を黙って既定値やフォールバック値へ上書きしない。
+  // 設定自体がオブジェクトでない場合は、正規化した設定で全体を作り直す。
   const next: Record<string, unknown> = { ...sanitized };
   if (isRecord(raw)) {
     for (const key of SETTING_KEYS) {

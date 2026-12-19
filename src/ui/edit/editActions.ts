@@ -1,7 +1,7 @@
 import type { NodeId, Result, TreeError, Vault } from '../../core/types';
 import { logger } from '../../logging/logger';
 import { LockedError, type Mutation } from '../../storage/vaultRepo';
-import type { BrowseStore, UndoSnapshot } from '../store';
+import { errorMessage, type BrowseStore, type UndoSnapshot } from '../store';
 import {
   DUPLICATE_MOVE_SUFFIX,
   EDIT_SAVE_FAILED_MESSAGE,
@@ -110,7 +110,7 @@ export async function runEdit(
     logger.error(error);
     if (!options.silentOnError && isUnlocked(store)) {
       store.browse.getState().showToast({
-        message: EDIT_SAVE_FAILED_MESSAGE,
+        message: errorMessage(error, EDIT_SAVE_FAILED_MESSAGE),
         tone: 'error',
         durationMs: 4000,
       });
@@ -196,7 +196,7 @@ export async function runUndo(
     logger.error(error);
     if (isUnlocked(store) && store.browse.getState().edit.undo === undo) {
       store.browse.getState().showToast({
-        message: EDIT_SAVE_FAILED_MESSAGE,
+        message: errorMessage(error, EDIT_SAVE_FAILED_MESSAGE),
         tone: 'error',
         durationMs: 4000,
       });

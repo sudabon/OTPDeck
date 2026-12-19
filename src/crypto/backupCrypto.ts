@@ -75,7 +75,7 @@ export async function decryptBackup(
   password: string,
 ): Promise<Result<Vault, Failure>> {
   const result = await readBackup(text, password, false);
-  // 既存の呼び出し元には従来のエラー分類を返す。
+  // 互換 API として UNSUPPORTED_VERSION は従来の NOT_BACKUP にまとめて返す。
   if (!result.ok && result.error === 'UNSUPPORTED_VERSION')
     return { ok: false, error: 'NOT_BACKUP' };
   return result;

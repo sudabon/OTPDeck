@@ -89,4 +89,36 @@ describe('検索画面とハイライト・性能 (5.1–5.3)', () => {
 
     disconnect();
   });
+
+  test('検索結果でコピー後に lastUsedAt が保存されても、検索語が変わるまで並び順を固定する', async () => {
+    const { vault, ids } = createSmallVault();
+    const { store, disconnect } = await createUnlockedHarness(vault);
+    const user = userEvent.setup();
+    render(<Browse store={store} />);
+
+    const searchInput = screen.getByRole('searchbox', { name: '検索' });
+    await user.type(searchInput, 'admin');
+
+    const renderedIds = () =>
+      Array.from(
+        screen.getByTestId('search-results').querySelectorAll('[data-testid^="entry-row-"]'),
+      ).map((el) => el.getAttribute('data-testid')?.replace('entry-row-', ''));
+
+    const initialOrder = renderedIds();
+    expect(initialOrder).toEqual([ids.prodAdmin, ids.stgAdmin]);
+
+    // 2行目（stgAdmin）をコピーし、5秒後の lastUsedAt 保存を即時フラッシュする
+    await user.click(screen.getByRole('button', { name: 'サービスA stg admin のコードをコピー' }));
+    await store.flushLastUsed();
+
+    // 検索語が変わっていないため並び順は変わらない
+    expect(renderedIds()).toEqual([ids.prodAdmin, ids.stgAdmin]);
+
+    // 検索を一旦クリアして再検索すると、最新の lastUsedAt に基づく順へ更新される
+    await user.clear(searchInput);
+    await user.type(searchInput, 'admin');
+    expect(renderedIds()).toEqual([ids.stgAdmin, ids.prodAdmin]);
+
+    disconnect();
+  });
 });

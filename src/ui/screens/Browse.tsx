@@ -27,7 +27,7 @@ import {
 } from 'react';
 import { useStore } from 'zustand';
 import { effectiveEnvTag } from '../../core/envTag';
-import { search } from '../../core/search';
+import { normalizeSearchQuery, search } from '../../core/search';
 import {
   countEntries,
   createFolder,
@@ -154,6 +154,7 @@ export function Browse({ store, headerActions }: BrowseProps) {
 
   const currentFolderId = useStore(store.browse, (s) => s.currentFolderId);
   const searchQuery = useStore(store.browse, (s) => s.searchQuery);
+  const searchOrder = useStore(store.browse, (s) => s.searchOrder);
   const recentSnapshot = useStore(store.browse, (s) => s.recentSnapshot);
   const activeImportScreen = useStore(store.browse, (s) => s.activeImportScreen);
   const manualOpenedAt = useStore(store.browse, (s) => s.manualOpenedAt);
@@ -237,16 +238,7 @@ export function Browse({ store, headerActions }: BrowseProps) {
     };
   }, [store]);
 
-  const normalizedQuery = useMemo(
-    () =>
-      searchQuery
-        .trim()
-        .toLowerCase()
-        .split(/\s+/)
-        .filter((t) => t.length > 0)
-        .join(' '),
-    [searchQuery],
-  );
+  const normalizedQuery = useMemo(() => normalizeSearchQuery(searchQuery), [searchQuery]);
   const isSearching = normalizedQuery.length > 0;
 
   const entryMeta = useMemo(() => buildEntryMetaIndex(vault), [vault]);
@@ -301,8 +293,22 @@ export function Browse({ store, headerActions }: BrowseProps) {
 
   const searchHits = useMemo(() => {
     if (!vault || !isSearching) return [];
-    return search(vault, normalizedQuery);
-  }, [vault, isSearching, normalizedQuery]);
+    const hits = search(vault, normalizedQuery);
+    if (searchOrder.length === 0) return hits;
+    const rank = new Map<NodeId, number>();
+    for (let i = 0; i < searchOrder.length; i++) {
+      rank.set(searchOrder[i]!, i);
+    }
+    return hits
+      .map((hit, index) => ({ hit, order: rank.get(hit.entry.id), index }))
+      .sort((a, b) => {
+        if (a.order !== undefined && b.order !== undefined) return a.order - b.order;
+        if (a.order !== undefined) return -1;
+        if (b.order !== undefined) return 1;
+        return a.index - b.index;
+      })
+      .map(({ hit }) => hit);
+  }, [vault, isSearching, normalizedQuery, searchOrder]);
 
   const isVaultEmpty = useMemo(() => {
     if (!vault) return true;

@@ -4,6 +4,7 @@ import type { PrintJobResponse } from '../messaging/types';
 import type { ExportLabel } from '../core/exportLabel';
 import { createStore } from 'zustand/vanilla';
 import type { BulkParseResult } from '../core/bulkImport';
+import { normalizeSearchQuery, search } from '../core/search';
 import { isOnTree, updateEntry } from '../core/tree';
 import {
   ROOT_ID,
@@ -65,6 +66,8 @@ export const DEFAULT_TOAST_DURATION_MS = 2000;
 export const DEFAULT_HIGHLIGHT_DURATION_MS = 2000;
 export const QR_TOAST_DURATION_MS = 5000;
 export const LOCK_FAILED_MESSAGE = 'ロックに失敗しました。もう一度お試しください';
+const SESSION_KEY_REMAINING_WARNING =
+  'セッションに鍵が残っている可能性があります。ブラウザを終了してください。';
 
 export interface ImportRequest {
   otp: OtpParams;
@@ -145,6 +148,7 @@ export interface BrowseState {
   currentFolderId: NodeId;
   folderTrail: NodeId[];
   searchQuery: string;
+  searchOrder: NodeId[];
   recentSnapshot: NodeId[];
   toast: ToastState | null;
   overlayStack: OverlayEntry[];
@@ -272,6 +276,12 @@ export function resolveNearestExistingFolder(
   return ROOT_ID;
 }
 
+type BrowseData = {
+  [
+    K in keyof BrowseState as BrowseState[K] extends (...args: never[]) => unknown ? never : K
+  ]: BrowseState[K];
+};
+
 export function createBrowseStore() {
   let toastSeq = 0;
   let importSeq = 0;
@@ -284,15 +294,16 @@ export function createBrowseStore() {
     }
   }
 
-  const initialState = () => ({
+  const initialState = (): BrowseData => ({
     currentFolderId: ROOT_ID,
     folderTrail: [ROOT_ID],
     searchQuery: '',
+    searchOrder: [],
     recentSnapshot: [],
     toast: null,
     overlayStack: [],
     pendingLastUsed: new Map<NodeId, number>(),
-    activeImportScreen: 'none' as const,
+    activeImportScreen: 'none',
     hasImportDraft: false,
     manualOpenedAt: ROOT_ID,
     pendingImport: null,
@@ -326,6 +337,7 @@ export function createBrowseStore() {
           currentFolderId: folderId,
           folderTrail: nextTrail,
           searchQuery: '',
+          searchOrder: [],
           recentSnapshot:
             folderId === ROOT_ID && vault
               ? computeRecentIds(vault, state.pendingLastUsed)
@@ -349,6 +361,7 @@ export function createBrowseStore() {
         currentFolderId: nextFolderId,
         folderTrail: nextTrail,
         searchQuery: '',
+        searchOrder: [],
         recentSnapshot:
           nextFolderId === ROOT_ID && vault
             ? computeRecentIds(vault, pendingLastUsed)
@@ -381,6 +394,7 @@ export function createBrowseStore() {
           currentFolderId: folderId,
           folderTrail: nextTrail,
           searchQuery: '',
+          searchOrder: [],
           recentSnapshot:
             folderId === ROOT_ID && vault
               ? computeRecentIds(vault, state.pendingLastUsed)
@@ -392,10 +406,19 @@ export function createBrowseStore() {
 
     setSearchQuery(query, vault) {
       set((state) => {
-        const wasSearching = state.searchQuery.trim().length > 0;
-        const isSearching = query.trim().length > 0;
+        const prevNormalized = normalizeSearchQuery(state.searchQuery);
+        const nextNormalized = normalizeSearchQuery(query);
+        const wasSearching = prevNormalized.length > 0;
+        const isSearching = nextNormalized.length > 0;
         const shouldRefreshRecent =
           wasSearching && !isSearching && state.currentFolderId === ROOT_ID && Boolean(vault);
+        const nextSearchOrder = !isSearching
+          ? []
+          : nextNormalized === prevNormalized
+            ? state.searchOrder
+            : vault
+              ? search(vault, nextNormalized).map((hit) => hit.entry.id)
+              : [];
         const shouldClearEdit =
           state.edit.renaming !== null ||
           (query.length > 0 &&
@@ -404,6 +427,7 @@ export function createBrowseStore() {
               state.edit.creatingFolder));
         return {
           searchQuery: query,
+          searchOrder: nextSearchOrder,
           recentSnapshot: shouldRefreshRecent
             ? computeRecentIds(vault, state.pendingLastUsed)
             : state.recentSnapshot,
@@ -814,6 +838,7 @@ type PanelState = {
   invalidClipboardDelay: boolean;
   settingsReadFailed: boolean;
   clipboardWarning: string | null;
+  importWarning: string | null;
 } & (
   | { status: 'unlocked'; vault: Vault; dek: CryptoKey; rev: number }
   | ({ status: 'loading' | 'setup' | 'locked' | 'unsupported' | 'error' } & typeof cleared)
@@ -833,10 +858,22 @@ function logUnexpectedError(error: unknown) {
   if (!(error instanceof LockedError || error instanceof WrongPasswordError)) logger.error(error);
 }
 
-export function errorMessage(error: unknown) {
+export function isQuotaExceededError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const name = 'name' in error ? (error as { name?: unknown }).name : undefined;
+  if (name === 'QuotaExceededError') return true;
+  const message = 'message' in error ? (error as { message?: unknown }).message : undefined;
+  return typeof message === 'string' && /QUOTA_BYTES|quota exceeded/i.test(message);
+}
+
+export function errorMessage(
+  error: unknown,
+  fallback = '処理に失敗しました。もう一度お試しください。',
+) {
   if (error instanceof WrongPasswordError) return 'パスワードが違います';
   if (error instanceof KdfLimitError)
     return '反復回数が上限を超えているため、鍵の導出を中止しました。';
+  if (error instanceof UnsupportedFormatError) return 'このボールトの形式には対応していません。';
   if (error instanceof VaultDataError) {
     switch (error.stage) {
       case 'decrypt':
@@ -849,7 +886,9 @@ export function errorMessage(error: unknown) {
   }
   if (error instanceof CorruptedVaultError)
     return 'ボールトが破損しています。別の Chrome プロファイルでバックアップを復元してください。';
-  return '処理に失敗しました。もう一度お試しください。';
+  if (isQuotaExceededError(error))
+    return '保存容量の上限に達したため保存できませんでした。不要な項目やゴミ箱を整理してください。';
+  return fallback;
 }
 
 export function createPanelStore({
@@ -873,6 +912,7 @@ export function createPanelStore({
     invalidClipboardDelay: false,
     settingsReadFailed: false,
     clipboardWarning: null,
+    importWarning: null,
   };
   const listeners = new Set<() => void>();
   const cleanups = new Set<() => void>();
@@ -1005,8 +1045,10 @@ export function createPanelStore({
     clock.getState().stop();
     codeCache.clear();
     const { pendingImport, bulkImportResult, hasImportDraft } = browse.getState();
-    const notice =
-      pendingImport || bulkImportResult || hasImportDraft ? DISCARDED_IMPORT_MESSAGE : null;
+    const importWarning =
+      pendingImport || bulkImportResult || hasImportDraft
+        ? DISCARDED_IMPORT_MESSAGE
+        : state.importWarning;
     browse.getState().reset();
     if (state.status === 'loading') {
       // ロック通知後は削除できなかった鍵で再開せず、ボールトの有無だけを確認する。
@@ -1014,7 +1056,7 @@ export function createPanelStore({
       return;
     }
     if (state.status !== 'unlocked') return;
-    state = { ...state, status: 'locked', ...cleared, notice };
+    state = { ...state, status: 'locked', ...cleared, notice: null, importWarning };
     for (const cleanup of cleanups) {
       try {
         cleanup();
@@ -1046,8 +1088,8 @@ export function createPanelStore({
     } finally {
       lockLocal();
       if (state.status === 'locked') {
-        const warning = 'セッションに鍵が残っている可能性があります。ブラウザを終了してください。';
-        // 再試行後も取り込み破棄などの案内は残す。
+        const warning = SESSION_KEY_REMAINING_WARNING;
+        // 再試行後も他の案内は残す。
         const otherNotice = state.notice?.replace(warning, '') || null;
         const notice = sessionCleared ? otherNotice : warning + (otherNotice ?? '');
         if (notice !== state.notice) publish({ ...state, notice });
@@ -1069,19 +1111,25 @@ export function createPanelStore({
     }
     const wasUnlocked = state.status === 'unlocked';
     if (wasUnlocked) lockLocal();
-    const discardedNotice = wasUnlocked ? state.notice : null;
+    const warnIfKeyRemains = (lockError: unknown) => {
+      logUnexpectedError(lockError);
+      if (state.status !== 'locked' && state.status !== 'unsupported') return;
+      if (state.notice?.includes(SESSION_KEY_REMAINING_WARNING)) return;
+      const notice = state.notice
+        ? `${SESSION_KEY_REMAINING_WARNING}${state.notice}`
+        : SESSION_KEY_REMAINING_WARNING;
+      publish({ ...state, notice });
+    };
     if (isUnsupported) {
       logger.error(error);
-      publish({ ...state, status: 'unsupported', ...cleared, notice: discardedNotice });
-      await lockVault(session, notify, withLock).catch(logUnexpectedError);
+      publish({ ...state, status: 'unsupported', ...cleared, notice: null });
+      await lockVault(session, notify, withLock).catch(warnIfKeyRemains);
     } else {
       logUnexpectedError(error);
       const status = isCorrupted ? 'locked' : 'error';
-      const base = errorMessage(error);
-      const notice = discardedNotice ? `${base}${discardedNotice}` : base;
-      publish({ ...state, status, ...cleared, notice });
+      publish({ ...state, status, ...cleared, notice: errorMessage(error) });
       if (isCorrupted) {
-        await lockVault(session, notify, withLock).catch(logUnexpectedError);
+        await lockVault(session, notify, withLock).catch(warnIfKeyRemains);
       }
     }
   }
@@ -1117,6 +1165,14 @@ export function createPanelStore({
     } catch (error) {
       logger.error(error);
     }
+  }
+
+  function reportImportWarning(message: string) {
+    if (state.importWarning !== message) publish({ ...state, importWarning: message });
+  }
+
+  function dismissImportWarning() {
+    if (state.importWarning !== null) publish({ ...state, importWarning: null });
   }
 
   // 起動・他のパネルの解除・新規作成時に保存済みの状態と同期する。
@@ -1278,6 +1334,8 @@ export function createPanelStore({
     loadSettings,
     reportClipboardFailure,
     dismissClipboardWarning,
+    reportImportWarning,
+    dismissImportWarning,
     saveSetting,
     printJobs,
     iterations,

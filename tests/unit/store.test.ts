@@ -301,7 +301,7 @@ test('鍵を削除できなくても手動ロックで復号済みデータを�
   await expect(a.lockNow()).rejects.toBe(error);
   expect(session.values.dek).toBeDefined();
   expect(a.getSnapshot().notice).toContain('鍵が残っている可能性');
-  expect(a.getSnapshot().notice).toContain('取り込みを破棄');
+  expect(a.getSnapshot().importWarning).toContain('取り込みを破棄');
   expect(notify).toHaveBeenCalledExactlyOnceWith({ type: 'VAULT_LOCKED' });
   for (const store of [a, b])
     expect(store.getSnapshot()).toMatchObject({
@@ -312,8 +312,8 @@ test('鍵を削除できなくても手動ロックで復号済みデータを�
     });
   await a.lockNow();
   expect(session.values.dek).toBeUndefined();
-  expect(a.getSnapshot().notice).not.toContain('鍵が残っている可能性');
-  expect(a.getSnapshot().notice).toContain('取り込みを破棄');
+  expect(a.getSnapshot().notice).toBeNull();
+  expect(a.getSnapshot().importWarning).toContain('取り込みを破棄');
   disconnect();
 });
 
@@ -467,7 +467,7 @@ test('取り込み作業中に破損や未対応形式を検知しても、取�
       expect(session.values.dek).toBeUndefined();
     });
     expect(a.getSnapshot().notice).toContain('破損');
-    expect(a.getSnapshot().notice).toContain('保存前の取り込みを破棄しました');
+    expect(a.getSnapshot().importWarning).toContain('保存前の取り込みを破棄しました');
     expect(notify).toHaveBeenCalledWith({ type: 'VAULT_LOCKED' });
     expect(log).toHaveBeenCalled();
     disconnectA();
@@ -488,7 +488,7 @@ test('取り込み作業中に破損や未対応形式を検知しても、取�
       expect(b.getSnapshot().status).toBe('unsupported');
       expect(session.values.dek).toBeUndefined();
     });
-    expect(b.getSnapshot().notice).toContain('保存前の取り込みを破棄しました');
+    expect(b.getSnapshot().importWarning).toContain('保存前の取り込みを破棄しました');
     expect(notify).toHaveBeenCalledWith({ type: 'VAULT_LOCKED' });
     expect(log).toHaveBeenCalled();
     disconnectB();
@@ -521,6 +521,102 @@ test('解除中の一時的な同期エラーではロックせずトースト�
     expect(store.browse.getState().hasImportDraft).toBe(true);
     expect(session.values.dek).toBeDefined();
     expect(log).toHaveBeenCalled();
+    disconnect();
+  } finally {
+    log.mockRestore();
+  }
+});
+
+test('取り込み破棄の警告は別ウィンドウでロック解除しても閉じるまで消えない', async () => {
+  const { panel } = fixture();
+  const a = panel();
+  const disconnectA = a.connect();
+  await a.setup(password);
+
+  const b = panel();
+  const disconnectB = b.connect();
+  await b.initialize();
+  expect(b.getSnapshot().status).toBe('unlocked');
+
+  a.browse.setState({ hasImportDraft: true });
+  await b.lockNow();
+  await vi.waitFor(() => {
+    expect(a.getSnapshot().status).toBe('locked');
+    expect(a.getSnapshot().importWarning).toContain('保存前の取り込みを破棄しました');
+  });
+
+  // 別ウィンドウ b でロック解除しても、a の取り込み破棄警告は残る
+  await b.unlock(password);
+  await vi.waitFor(() => expect(a.getSnapshot().status).toBe('unlocked'));
+  expect(a.getSnapshot().importWarning).toContain('保存前の取り込みを破棄しました');
+
+  a.dismissImportWarning();
+  expect(a.getSnapshot().importWarning).toBeNull();
+
+  disconnectA();
+  disconnectB();
+});
+
+test('破損や未対応形式でのロック時にセッション鍵の削除が失敗したら警告を出す', async () => {
+  const { panel, local, session } = fixture();
+  const log = vi.spyOn(logger, 'error').mockImplementation(() => {});
+  try {
+    const a = panel();
+    const disconnectA = a.connect();
+    await a.setup(password);
+    session.remove.mockRejectedValueOnce(new Error('session remove failed'));
+
+    await local.set({ vault: { format: 'unknown', version: 99 } });
+
+    await vi.waitFor(() => {
+      expect(a.getSnapshot().status).toBe('locked');
+      expect(a.getSnapshot().notice).toContain('セッションに鍵が残っている可能性');
+      expect(a.getSnapshot().notice).toContain('破損');
+    });
+    disconnectA();
+
+    local.values.vault = undefined;
+    session.values.dek = undefined;
+    session.values.lastActivityAt = undefined;
+
+    const b = panel();
+    const disconnectB = b.connect();
+    await b.setup(password);
+    session.remove.mockRejectedValueOnce(new Error('session remove failed'));
+
+    await local.set({ vault: { format: 'totp-tree-vault', version: 2 } });
+
+    await vi.waitFor(() => {
+      expect(b.getSnapshot().status).toBe('unsupported');
+      expect(b.getSnapshot().notice).toContain('セッションに鍵が残っている可能性');
+    });
+    disconnectB();
+  } finally {
+    log.mockRestore();
+  }
+});
+
+test('容量超過エラーでは再試行を促さず整理を案内する', async () => {
+  const { panel, local } = fixture();
+  const log = vi.spyOn(logger, 'error').mockImplementation(() => {});
+  try {
+    const store = panel();
+    const disconnect = store.connect();
+    await store.setup(password);
+
+    local.get.mockRejectedValueOnce(
+      new DOMException('QUOTA_BYTES quota exceeded', 'QuotaExceededError'),
+    );
+    const nextRev = (store.getSnapshot().rev ?? 1) + 1;
+    await local.set({ vault: { ...(local.values.vault as object), rev: nextRev } });
+
+    await vi.waitFor(() => {
+      expect(store.browse.getState().toast).toMatchObject({
+        tone: 'error',
+        message: expect.stringContaining('保存容量の上限'),
+      });
+    });
+    expect(store.browse.getState().toast?.message).not.toContain('もう一度お試しください');
     disconnect();
   } finally {
     log.mockRestore();

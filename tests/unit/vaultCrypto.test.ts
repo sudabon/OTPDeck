@@ -179,6 +179,22 @@ test('誤ったパスワード、未対応バージョン、破損形式を区�
   }
 });
 
+test('kdf の salt や反復回数を改ざんしたボールトは復号に失敗する', async () => {
+  const blob = await create();
+  const tamperedSalt = fromBase64(blob.kdf.salt);
+  tamperedSalt[0] = (tamperedSalt[0]! ^ 0xff) & 0xff;
+  await expect(
+    unlockVaultBlob({ ...blob, kdf: { ...blob.kdf, salt: toBase64(tamperedSalt) } }, password),
+  ).rejects.toBeInstanceOf(WrongPasswordError);
+
+  await expect(
+    unlockVaultBlob(
+      { ...blob, kdf: { ...blob.kdf, iterations: blob.kdf.iterations + 1 } },
+      password,
+    ),
+  ).rejects.toBeInstanceOf(WrongPasswordError);
+});
+
 test.each(['ct', 'iv'] as const)(
   '不正な Base64 の %s はパスワード違いと区別する',
   async (field) => {

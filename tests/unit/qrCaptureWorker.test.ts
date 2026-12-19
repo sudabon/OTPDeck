@@ -360,3 +360,41 @@ test('ショートカット起動で sidePanel.open が失敗してもエラー�
   await vi.waitFor(() => expect(errorSpy).toHaveBeenCalledWith(err));
   errorSpy.mockRestore();
 });
+
+test('タブへのキャンセル送信で想定外のエラーが起きたらログに記録する', async () => {
+  const { qr, session, worker } = setup();
+  const errorSpy = vi.spyOn(logger, 'error').mockImplementation(() => {});
+  try {
+    await session.set({ [QR_CAPTURE_KEY]: waiting(3) });
+    qr.tabs.sendMessage.mockRejectedValueOnce(new Error('Receiving end does not exist.'));
+    await worker.handleMessage({ type: 'CANCEL_QR_CAPTURE', windowId: 7 }, panel);
+    await Promise.resolve();
+    expect(errorSpy).not.toHaveBeenCalled();
+
+    await session.set({ [QR_CAPTURE_KEY]: waiting(3) });
+    const unexpected = new Error('unexpected IPC failure');
+    qr.tabs.sendMessage.mockRejectedValueOnce(unexpected);
+    await worker.handleMessage({ type: 'CANCEL_QR_CAPTURE', windowId: 7 }, panel);
+    await vi.waitFor(() => expect(errorSpy).toHaveBeenCalledWith(unexpected));
+  } finally {
+    errorSpy.mockRestore();
+  }
+});
+
+test('パネルからのキャンセル処理が失敗しても例外を握りつぶさずオーバーレイとパネルを解除する', async () => {
+  const { qr, session, worker, sent } = setup();
+  const errorSpy = vi.spyOn(logger, 'error').mockImplementation(() => {});
+  try {
+    const err = new Error('session read failed');
+    session.get.mockRejectedValueOnce(err);
+    qr.tabs.query.mockResolvedValueOnce([{ id: 3, windowId: 7 }]);
+
+    await worker.handleMessage({ type: 'CANCEL_QR_CAPTURE', windowId: 7 }, panel);
+
+    expect(errorSpy).toHaveBeenCalledWith(err);
+    expect(qr.tabs.sendMessage).toHaveBeenCalledWith(3, { type: 'CANCEL_QR_CAPTURE' });
+    expect(sent).toEqual([{ type: 'QR_CAPTURE_CANCELLED', windowId: 7 }]);
+  } finally {
+    errorSpy.mockRestore();
+  }
+});

@@ -1,6 +1,7 @@
 import { invalidOtpField } from './otpParams';
 import { checkInvariants, type InvariantViolationCode } from './tree';
 import {
+  ENV_TAGS,
   ROOT_ID,
   type EntryNode,
   type FolderNode,
@@ -69,7 +70,7 @@ export function parseVaultResult(raw: unknown): Result<Vault, VaultIssue> {
     if (n.kind === 'folder') {
       if (!Array.isArray(n.children) || !n.children.every((id) => typeof id === 'string'))
         return invalid('children', key);
-      if (n.envTag !== undefined && !['prod', 'stg', 'dev', 'other'].includes(n.envTag))
+      if (n.envTag !== undefined && !(ENV_TAGS as readonly string[]).includes(n.envTag))
         return invalid('envTag', key);
       const folder: FolderNode = {
         ...base,

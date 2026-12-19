@@ -61,13 +61,20 @@ export function createQrCaptureWorker({
   // 開始・確定・中止・離脱が同時に届いても、撮影状態の読み書きを1つずつ行う。
   const locked = <T>(fn: () => Promise<T>) => withLock(QR_CAPTURE_LOCK, fn);
 
+  const EXPECTED_TAB_SEND_ERROR_RE =
+    /Receiving end does not exist|No tab with id|message port closed|tab was closed|frame was removed/i;
+
   function sendToTab(
     tabId: number,
     msg: Extract<Msg, { type: 'CANCEL_QR_CAPTURE'; windowId?: never }>,
   ) {
     // ロックの中で待たない（応答しないタブで開始・確定・中止が止まらないようにする）。
     // オーバーレイが既に無い（ページが閉じた・移動した）場合は届かなくてよい。
-    void chrome.tabs.sendMessage(tabId, msg).catch(() => {});
+    void chrome.tabs.sendMessage(tabId, msg).catch((error) => {
+      if (!(error instanceof Error && EXPECTED_TAB_SEND_ERROR_RE.test(error.message))) {
+        logger.error(error);
+      }
+    });
   }
 
   async function failureReason(route: QrCaptureRoute): Promise<QrCaptureFailure> {
@@ -139,7 +146,7 @@ export function createQrCaptureWorker({
     }).catch((error) => unexpectedFailure(error, target.windowId));
   }
 
-  /** ショートカットと右クリックメニュー: サイドパネルを開いてから範囲選択を始める。 */
+  /** ショートカットと右クリックメニュー: サイドパネルを開く要求と同時に範囲選択を始める。 */
   function openPanelAndStart(tab: chrome.tabs.Tab | undefined, route: QrCaptureRoute) {
     if (tab?.windowId === undefined) return;
     // ユーザー操作として扱われるよう、await を挟まずに最初に開く（05-add-qr-region-capture D2）。
@@ -164,7 +171,7 @@ export function createQrCaptureWorker({
   /** 待ちを終えて、ページ側のオーバーレイとサイドパネルの表示を片付ける。 */
   async function abandon(current: QrCaptureState) {
     await clearQrCapture(session).catch(logger.error);
-    // パネルでキャンセルした場合はページ側にも中止を伝える。
+    // どの経路からの中止でもページ側のオーバーレイを確実に外す。
     sendToTab(current.tabId, { type: 'CANCEL_QR_CAPTURE' });
     await notify({ type: 'QR_CAPTURE_CANCELLED', windowId: current.windowId });
   }
@@ -306,7 +313,18 @@ export function createQrCaptureWorker({
         return onStart(msg, sender).catch((error) => unexpectedFailure(error, msg.windowId));
       case 'CANCEL_QR_CAPTURE':
         if (msg.windowId === undefined) return;
-        return onCancelFromPanel(msg, sender);
+        return onCancelFromPanel(msg, sender)?.catch(async (error) => {
+          logger.error(error);
+          try {
+            const [tab] = await chrome.tabs.query({ active: true, windowId: msg.windowId });
+            if (tab?.id !== undefined) sendToTab(tab.id, { type: 'CANCEL_QR_CAPTURE' });
+          } catch (queryError) {
+            logger.error(queryError);
+          }
+          await notify({ type: 'QR_CAPTURE_CANCELLED', windowId: msg.windowId }).catch(
+            logger.error,
+          );
+        });
       case 'QR_REGION_SELECTED':
         return onRegionSelected(msg, sender).catch((error) => {
           if (sender.tab) return unexpectedFailure(error, sender.tab.windowId);

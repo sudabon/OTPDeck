@@ -190,12 +190,13 @@ describe('editActions (2.3, 2.4)', () => {
     let status = 'unlocked';
     const errorSpy = vi.spyOn(logger, 'error').mockImplementation(() => {});
 
+    let failure: Error = new Error('storage write failed');
     const failingStore: EditStoreDeps = {
       browse,
       getSnapshot: () => ({ status }),
       repo: {
         async mutate() {
-          throw new Error('storage quota exceeded');
+          throw failure;
         },
       },
     };
@@ -208,10 +209,21 @@ describe('editActions (2.3, 2.4)', () => {
       tone: 'error',
     });
 
+    failure = new Error('storage quota exceeded');
+    const quotaRes = await runEdit(failingStore, 'rename', (v) => rename(v, 'id-3', 'ops'));
+    expect(quotaRes).toBeNull();
+    expect(errorSpy).toHaveBeenCalledTimes(2);
+    expect(browse.getState().toast).toMatchObject({
+      message: expect.stringContaining('保存容量の上限'),
+      tone: 'error',
+    });
+    expect(browse.getState().toast?.message).not.toContain('もう一度お試しください');
+
+    failure = new Error('storage write failed');
     browse.getState().setUndo({ kind: 'rename', before: initial, after: initial });
     const undoRes = await runUndo(failingStore);
     expect(undoRes).toEqual({ ok: false, code: 'FAILED' });
-    expect(errorSpy).toHaveBeenCalledTimes(2);
+    expect(errorSpy).toHaveBeenCalledTimes(3);
     expect(browse.getState().toast).toMatchObject({
       message: EDIT_SAVE_FAILED_MESSAGE,
       tone: 'error',

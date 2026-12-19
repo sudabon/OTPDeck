@@ -224,7 +224,7 @@ PBKDF2の導出には環境により0.3〜1秒程度かかる想定なので、�
 }
 ```
 
-- 本番ビルドにだけ適用する(開発時はWXTのHMRがWebSocketを使うため)
+- `build` コマンド時に適用する(開発サーバー起動時はWXTのHMRがWebSocketを使うため)
 - `connect-src 'none'` では `fetch(dataUrl)` も通らない。キャプチャ画像のdataURL→Blob変換は `atob` で自前実装する
 
 ### 実装上の規則
@@ -613,7 +613,7 @@ import { defineConfig } from 'wxt';
 
 export default defineConfig({
   modules: ['@wxt-dev/module-react'],
-  manifest: ({ mode }) => ({
+  manifest: ({ command }) => ({
     name: 'TOTP Tree',
     minimum_chrome_version: '116',
     permissions: [
@@ -632,7 +632,7 @@ export default defineConfig({
         description: 'TOTP Tree を開く',
       },
     },
-    ...(mode === 'production' && {
+    ...(command === 'build' && {
       content_security_policy: {
         extension_pages:
           "default-src 'self'; script-src 'self'; object-src 'self'; connect-src 'none'; img-src 'self' data: blob:; base-uri 'none'; form-action 'none'; frame-src 'none'",
@@ -655,7 +655,7 @@ export default defineBackground(() => {
       chrome.contextMenus.create({
         id: 'qr-capture',
         title: 'この画面のQRコードを読み取る',
-        contexts: ['page', 'image'],
+        contexts: ['all'],
       });
     });
   });
@@ -785,7 +785,7 @@ Node 20 以降は `globalThis.crypto.subtle` が使えるので、暗号とTOTP�
 
 - `chromium.launchPersistentContext` に `--disable-extensions-except` と `--load-extension` を渡して本番ビルドを読み込む。拡張IDはサービスワーカーのURLから取る
 - サイドパネルは Playwright から直接操作できないため、`chrome-extension://<id>/sidepanel.html` を通常のタブで開いて操作する
-- テストでは `activeTab` を付与できないので、E2E用ビルド(WXT の mode `e2e`)では `host_permissions: ["http://localhost/*"]` を足す。キャプチャは `START_QR_CAPTURE` を送って始め、`page.mouse` でドラッグする
+- テストでは `activeTab` を付与できないので、E2E用ビルド(WXT の mode `e2e`)では `host_permissions: ["http://localhost/*", "<all_urls>"]` を足す。キャプチャは `START_QR_CAPTURE` を送って始め、`page.mouse` でドラッグする
 - 平文漏えの確認: 既知のシークレットとフォルダ名で登録した後、サービスワーカーから `chrome.storage.local.get(null)` を取り出して文字列検索し、見つからないことを確認する
 
 ### QRフィクスチャ

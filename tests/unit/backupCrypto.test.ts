@@ -71,6 +71,19 @@ test('誤パスワード、改ざん、異なる AAD', async () => {
   );
   expect(await read(a)).toEqual(fail);
 });
+test('kdf の salt や反復回数を改ざんしたバックアップは復号に失敗する', async () => {
+  const a = await seal();
+  const fail = { ok: false, error: 'DECRYPT_FAILED' };
+  const tamperedSalt = fromBase64(a.kdf.salt);
+  tamperedSalt[0] = (tamperedSalt[0]! ^ 0xff) & 0xff;
+  const withTamperedSalt = { ...a, kdf: { ...a.kdf, salt: toBase64(tamperedSalt) } };
+  const withTamperedIter = { ...a, kdf: { ...a.kdf, iterations: a.kdf.iterations + 1 } };
+
+  expect(await read(withTamperedSalt)).toEqual(fail);
+  expect(await read(withTamperedIter)).toEqual(fail);
+  expect(await readBackupForRestore(JSON.stringify(withTamperedSalt), 'password')).toEqual(fail);
+  expect(await readBackupForRestore(JSON.stringify(withTamperedIter), 'password')).toEqual(fail);
+});
 test('形式検証', async () => {
   const a = await seal(),
     fail = { ok: false, error: 'NOT_BACKUP' };

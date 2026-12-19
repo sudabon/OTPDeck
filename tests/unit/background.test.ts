@@ -326,3 +326,22 @@ test('設定読み取りが失敗した場合は安全側に倒して自動ロ�
   expect(errorSpy).toHaveBeenCalledWith(err);
   errorSpy.mockRestore();
 });
+
+test('自動ロック判定で getBytesInUse が失敗しても安全側に倒してロックする', async () => {
+  const { session, alarm, sendMessage } = startWorker();
+  const errorSpy = vi.spyOn(logger, 'error').mockImplementation(() => {});
+  try {
+    delete session.values.lastActivityAt;
+    session.values.dek = 'AAAA';
+    const err = new Error('bytes check failed');
+    session.getBytesInUse.mockRejectedValueOnce(err);
+
+    await alarm({ name: 'autolock' });
+
+    expect(errorSpy).toHaveBeenCalledWith(err);
+    expect(session.remove).toHaveBeenCalledWith(['dek', 'lastActivityAt']);
+    expect(sendMessage).toHaveBeenCalledExactlyOnceWith({ type: 'VAULT_LOCKED' });
+  } finally {
+    errorSpy.mockRestore();
+  }
+});

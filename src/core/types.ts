@@ -2,8 +2,10 @@ export type NodeId = string;
 export const ROOT_ID: NodeId = 'root';
 export const MAX_FOLDER_DEPTH = 3;
 
-export type Algorithm = 'SHA1' | 'SHA256' | 'SHA512';
-export type EnvTag = 'prod' | 'stg' | 'dev' | 'other';
+export const ALGORITHMS = ['SHA1', 'SHA256', 'SHA512'] as const;
+export type Algorithm = (typeof ALGORITHMS)[number];
+export const ENV_TAGS = ['prod', 'stg', 'dev', 'other'] as const;
+export type EnvTag = (typeof ENV_TAGS)[number];
 
 export interface OtpParams {
   secret: string;

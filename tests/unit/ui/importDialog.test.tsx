@@ -137,10 +137,12 @@ test.each(['NOT_FOUND', 'DEPTH_EXCEEDED', 'exception'] as const)(
     });
 
     expect(store.browse.getState().pendingImport).toBe(next);
-    expect(screen.getByTestId('toast').textContent).toBe(
+    const warning = screen.getByTestId('import-warning');
+    expect(warning.textContent).toContain(
       '前の取り込みを保存できませんでした。サイト側で2段階認証の設定を終えている場合は、QRコードを再表示して登録し直してください。',
     );
-    expect(store.browse.getState().toast?.durationMs).toBe(10_000);
+    await user.click(within(warning).getByRole('button', { name: '取り込みの警告を閉じる' }));
+    expect(screen.queryByTestId('import-warning')).toBeNull();
     if (failureKind === 'NOT_FOUND') expect(consoleError).not.toHaveBeenCalled();
     if (failureKind === 'DEPTH_EXCEEDED') {
       expect(consoleError).toHaveBeenCalledExactlyOnceWith('Import save failed: DEPTH_EXCEEDED');

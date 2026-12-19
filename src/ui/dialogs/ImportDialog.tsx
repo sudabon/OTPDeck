@@ -280,11 +280,7 @@ export function ImportDialog({ store, request, fallback }: ImportDialogProps) {
     setSaveError(null);
     const notifySupersededFailure = () => {
       if (store.getSnapshot().status === 'unlocked') {
-        store.browse.getState().showToast({
-          message: SUPERSEDED_SAVE_FAILED_MESSAGE,
-          tone: 'error',
-          durationMs: 10_000,
-        });
+        store.reportImportWarning(SUPERSEDED_SAVE_FAILED_MESSAGE);
       }
     };
     try {

@@ -45,22 +45,36 @@ export class PanelErrorBoundary extends Component<
 }
 
 export function Panel({ store, qr }: { store: PanelStore; qr?: QrCaptureController }) {
-  const { status, notice, clipboardWarning, settingsReadFailed } = useSyncExternalStore(
-    store.subscribe,
-    store.getSnapshot,
-  );
+  const { status, notice, clipboardWarning, importWarning, settingsReadFailed } =
+    useSyncExternalStore(store.subscribe, store.getSnapshot);
   const topModal = useTopModal(store.browse);
-  const warning = clipboardWarning && (
-    <div className={styles.clipboardWarning} role="alert">
-      <span>{clipboardWarning}</span>
-      <button
-        type="button"
-        aria-label="自動消去の警告を閉じる"
-        onClick={() => void store.dismissClipboardWarning()}
-      >
-        閉じる
-      </button>
-    </div>
+  const warningBanners = (clipboardWarning || importWarning) && (
+    <>
+      {clipboardWarning && (
+        <div className={styles.clipboardWarning} role="alert">
+          <span>{clipboardWarning}</span>
+          <button
+            type="button"
+            aria-label="自動消去の警告を閉じる"
+            onClick={() => void store.dismissClipboardWarning()}
+          >
+            閉じる
+          </button>
+        </div>
+      )}
+      {importWarning && (
+        <div className={styles.clipboardWarning} role="alert" data-testid="import-warning">
+          <span>{importWarning}</span>
+          <button
+            type="button"
+            aria-label="取り込みの警告を閉じる"
+            onClick={() => store.dismissImportWarning()}
+          >
+            閉じる
+          </button>
+        </div>
+      )}
+    </>
   );
 
   // ロック中なども含め、ファイルドロップで拡張ページが遷移しないように既定動作を抑止する
@@ -83,7 +97,9 @@ export function Panel({ store, qr }: { store: PanelStore; qr?: QrCaptureControll
 
   return (
     <div className={styles.root}>
-      {topModal && warning ? createPortal(warning, topModal) : warning}
+      {topModal && warningBanners
+        ? createPortal(<div className={styles.modalBanners}>{warningBanners}</div>, topModal)
+        : warningBanners}
       {settingsReadFailed && (
         <div className={styles.clipboardWarning} role="alert">
           <span>

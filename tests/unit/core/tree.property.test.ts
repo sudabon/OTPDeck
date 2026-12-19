@@ -401,7 +401,7 @@ describe('tree property tests', () => {
           }
         }
       }),
-      { numRuns: 500, seed: 20261217 },
+      { numRuns: 500 },
     );
 
     expect(okCount).toBeGreaterThan(0);
@@ -448,7 +448,6 @@ describe('tree property tests', () => {
       },
       {
         numRuns: 300,
-        seed: 20261217,
         logger: (line) => {
           process.stdout.write(`${line}\n`);
         },

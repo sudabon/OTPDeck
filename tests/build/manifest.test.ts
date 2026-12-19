@@ -8,6 +8,21 @@ const read = (file: string) => readFileSync(join(output, file), 'utf8');
 
 test('本番 manifest の権限、起動方法、CSP が仕様と一致する', () => {
   const manifest = JSON.parse(read('manifest.json'));
+  expect(Object.keys(manifest).sort()).toEqual([
+    'action',
+    'background',
+    'commands',
+    'content_security_policy',
+    'description',
+    'icons',
+    'manifest_version',
+    'minimum_chrome_version',
+    'name',
+    'optional_host_permissions',
+    'permissions',
+    'side_panel',
+    'version',
+  ]);
   expect(manifest).toMatchObject({
     name: 'TOTP Tree',
     version: '1.0.0',

@@ -86,3 +86,8 @@
   display: inline-flex;
   gap: 0.25em;
 }
+
+.nextCodePlaceholder {
+  visibility: hidden;
+  pointer-events: none;
+}

@@ -10,7 +10,7 @@ import { ConfirmDialog } from '../dialogs/ConfirmDialog';
 import { ExportFrame } from '../dialogs/ExportFrame';
 import { ExportPrompt, prompts } from '../dialogs/ExportPrompt';
 import { saveBlob } from '../download';
-import type { PanelStore } from '../store';
+import { errorMessage, type PanelStore } from '../store';
 
 const errors = {
   NOT_BACKUP: 'TOTP Tree のバックアップファイルではありません',
@@ -80,7 +80,7 @@ export function Backup({ store, vault }: { store: PanelStore; vault: Vault }) {
       await action();
     } catch (error) {
       logger.error(error);
-      if (active.current) setError('処理に失敗しました。もう一度お試しください。');
+      if (active.current) setError(errorMessage(error));
     } finally {
       saving.current = false;
       if (active.current) setBusy(false);

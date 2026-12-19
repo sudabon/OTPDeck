@@ -97,27 +97,31 @@ describe('エントリ行・コード表示・リング・コピー・トース�
       expect(spans).toEqual([expectedCurrent.slice(0, 3), expectedCurrent.slice(3)]);
     });
 
-    // 残り6秒では警告色ではなく次のコードも出ていない
+    // 残り6秒では警告色ではなく次のコードも出ていないが、高さ確保用の非表示プレースホルダがある
     expect(screen.getByTestId('countdown-ring').getAttribute('data-warning')).toBe('false');
     expect(screen.queryByTestId('next-code-button')).toBeNull();
+    const placeholder = screen.getByTestId('next-code-placeholder');
+    expect(placeholder.getAttribute('aria-hidden')).toBe('true');
 
-    // 1秒進めて t = 25_005ms（残り5秒）→ リングが赤くなり次のコードが出る
+    // 1秒進めて t = 25_005ms（残り5秒）→ リングが赤くなり次のコードが出る（プレースホルダと入れ替わる）
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1010);
     });
     expect(screen.getByTestId('countdown-ring').getAttribute('data-warning')).toBe('true');
+    expect(screen.queryByTestId('next-code-placeholder')).toBeNull();
     await vi.waitFor(() => {
       const nextBtn = screen.getByTestId('next-code-button');
       expect(nextBtn.textContent).toContain(expectedNext.slice(0, 3));
       expect(nextBtn.textContent).toContain(expectedNext.slice(3));
     });
 
-    // 設定を 0 に変えると即時に警告と次のコードが消える
+    // 設定を 0 に変えると即時に警告と次のコード（および高さ確保スロット）が消える
     await act(async () => {
       await updateSettings({ showNextCodeWithinSeconds: 0 }, local);
     });
     expect(screen.getByTestId('countdown-ring').getAttribute('data-warning')).toBe('false');
     expect(screen.queryByTestId('next-code-button')).toBeNull();
+    expect(screen.queryByTestId('next-code-placeholder')).toBeNull();
 
     // 設定を 5 に戻して周期境界（t = 30_005ms）をまたぐ → 新しいコードになりリングが満タンに戻る
     await act(async () => {

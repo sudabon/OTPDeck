@@ -334,4 +334,46 @@ describe('エントリ詳細の編集 (5.1–5.4)', () => {
 
     disconnect();
   });
+
+  test('シークレット変更の確認ダイアログ中に別ウィンドウで変更された場合、上書きせずに拒否する', async () => {
+    const { vault, ids } = createSmallVault();
+    const { store, setupUser, disconnect } = await createUnlockedHarness(vault);
+    const user = setupUser();
+    render(<Panel store={store} />);
+
+    await user.click(screen.getByTestId(`row-menu-button-${ids.personal}`));
+    await user.click(screen.getByRole('menuitem', { name: '詳細を編集' }));
+    await user.type(
+      screen.getByLabelText('新しいシークレット（変更する場合のみ入力）'),
+      'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ',
+    );
+    await user.click(screen.getByRole('button', { name: '保存' }));
+    expect(screen.getByRole('alertdialog', { name: 'シークレットを変更' })).toBeTruthy();
+
+    // 確認ダイアログを開いている間に別ウィンドウが同じエントリを更新した状況を再現する
+    await act(async () => {
+      await store.repo.mutate((v) =>
+        updateEntry(v, ids.personal, {
+          account: 'other-window@example.com',
+          otp: { secret: 'MFRGGZDFMZTWQ2LK', algorithm: 'SHA256', digits: 8, period: 60 },
+        }),
+      );
+    });
+
+    await user.click(screen.getByRole('button', { name: '変更する' }));
+
+    await waitFor(() => {
+      expect(store.browse.getState().toast).toMatchObject({
+        tone: 'error',
+        message: 'この操作は実行できません',
+      });
+    });
+    expect(store.getSnapshot().vault?.nodes[ids.personal]).toMatchObject({
+      account: 'other-window@example.com',
+      otp: { secret: 'MFRGGZDFMZTWQ2LK', algorithm: 'SHA256', digits: 8, period: 60 },
+    });
+    expect(screen.getByTestId('entry-edit-dialog')).toBeTruthy();
+
+    disconnect();
+  });
 });
