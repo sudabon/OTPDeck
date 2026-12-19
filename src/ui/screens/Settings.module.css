@@ -1,0 +1,97 @@
+.settings {
+  max-width: 540px;
+  margin: auto;
+  padding: 14px 16px 28px;
+  font: 14px/1.5 var(--font-sans);
+  color: var(--text);
+}
+.settings header,
+.check,
+.settings dl div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.settings h1 {
+  margin: 0;
+  font-size: 19px;
+}
+.settings section {
+  display: grid;
+  gap: 14px;
+  padding: 18px 0;
+  border-bottom: 1px solid var(--border);
+}
+.settings h2 {
+  margin: 0;
+  font-size: 15px;
+  color: var(--accent);
+}
+.settings fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.settings legend {
+  padding: 0 0 6px;
+  font-weight: 600;
+}
+.field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 72px;
+  align-items: center;
+  gap: 6px 12px;
+}
+.settings fieldset .field {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+.field + .field {
+  margin-top: 8px;
+}
+.settings button,
+.field input {
+  background: var(--field);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  padding: 7px 10px;
+  min-width: 0;
+  font: inherit;
+}
+.settings button {
+  color: var(--accent);
+  font-weight: 600;
+  cursor: pointer;
+}
+.settings button:hover {
+  background: var(--surface-hover);
+}
+.check input {
+  accent-color: var(--accent);
+  width: 18px;
+  height: 18px;
+  margin: 0;
+}
+.settings p {
+  grid-column: 1 / -1;
+  color: var(--subtle);
+  font-size: 13px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.settings [role='alert'] {
+  color: var(--error);
+}
+.settings dl,
+.settings dd {
+  margin: 0;
+}
+.settings dl div {
+  justify-content: space-between;
+  margin-top: 6px;
+}
+.settings kbd {
+  white-space: nowrap;
+  font: 13px var(--font-mono);
+}

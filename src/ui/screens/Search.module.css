@@ -1,0 +1,13 @@
+.list {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.empty {
+  padding: 36px 16px;
+  text-align: center;
+  color: var(--subtle);
+  font-size: 13px;
+  line-height: 1.6;
+}

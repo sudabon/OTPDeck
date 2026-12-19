@@ -1,0 +1,148 @@
+:root {
+  color-scheme: light dark;
+
+  --font-sans: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: ui-monospace, 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace;
+
+  --surface: #f8fafa;
+  --surface-elevated: #ffffff;
+  --surface-hover: #eef4f4;
+  --surface-selected: #e1f0ee;
+  --field: #ffffff;
+  --text: #162d31;
+  --subtle: #475f63;
+  --border: #c5d4d6;
+  --border-strong: #6e888c;
+  --accent: #006960;
+  --focus-ring: #006960;
+  --accent-soft: #e0f2f0;
+  --contrast: #ffffff;
+  --error: #b4232c;
+
+  --env-prod: #c92a2a;
+  --env-prod-bg: #fdecec;
+  --env-prod-text: #9c1c1c;
+
+  --env-stg: #b7791f;
+  --env-stg-bg: #fef5e0;
+  --env-stg-text: #85520c;
+
+  --env-dev: #1b7f4b;
+  --env-dev-bg: #e7f6ee;
+  --env-dev-text: #135c36;
+
+  --env-other: #5f6c72;
+  --env-other-bg: #edf1f3;
+  --env-other-text: #3f4b50;
+
+  --toast-bg: #1e2d30;
+  --toast-text: #f8fafa;
+
+  --mark-bg: #ffe58f;
+  --mark-text: #162d31;
+
+  --ring-track: #d8e3e5;
+  --shadow-popover: 0 6px 20px rgba(15, 28, 30, 0.16);
+  --shadow-toast: 0 6px 18px rgba(15, 28, 30, 0.22);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface: #141d20;
+    --surface-elevated: #1b272b;
+    --surface-hover: #223136;
+    --surface-selected: #1c3a37;
+    --field: #1d2a2d;
+    --text: #edf6f5;
+    --subtle: #a9bec0;
+    --border: #33464b;
+    --border-strong: #769196;
+    --accent: #74dac7;
+    --focus-ring: #74dac7;
+    --accent-soft: #1a3d39;
+    --contrast: #0d2b27;
+    --error: #ff8e94;
+
+    --env-prod: #ff6b6b;
+    --env-prod-bg: #451c1f;
+    --env-prod-text: #ffb4b4;
+
+    --env-stg: #f0b429;
+    --env-stg-bg: #423315;
+    --env-stg-text: #fbd67a;
+
+    --env-dev: #48c78e;
+    --env-dev-bg: #173a2b;
+    --env-dev-text: #8ee6bd;
+
+    --env-other: #95a5ab;
+    --env-other-bg: #2a363b;
+    --env-other-text: #cfdadd;
+
+    --toast-bg: #2a3a3f;
+    --toast-text: #f2f8f8;
+
+    --mark-bg: #614d12;
+    --mark-text: #fff3c4;
+
+    --ring-track: #314348;
+    --shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.45);
+    --shadow-toast: 0 8px 20px rgba(0, 0, 0, 0.5);
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-sans);
+  overflow-x: hidden;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+dialog[aria-modal='true'] {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  color: inherit;
+}
+
+dialog[aria-modal='true']::backdrop {
+  background: transparent;
+}
+
+dialog header:has(.modalClose) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.modalClose {
+  background: transparent;
+  border: 0;
+  color: var(--text);
+  font-size: 20px;
+  cursor: pointer;
+  width: 28px;
+  height: 28px;
+  border-radius: 4px;
+}
+
+.modalClose:hover {
+  background: var(--surface-hover);
+}

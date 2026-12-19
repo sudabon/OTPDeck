@@ -1,0 +1,83 @@
+.shade {
+  position: fixed;
+  inset: 0;
+  z-index: 35;
+  background: rgba(15, 28, 30, 0.45);
+  display: grid;
+  place-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 10px;
+}
+.frame {
+  box-sizing: border-box;
+  max-height: calc(100dvh - 20px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  width: min(100%, 380px);
+  min-width: 0;
+  background: var(--surface-elevated);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: var(--shadow-popover);
+  font-size: 13px;
+}
+.frame > * {
+  flex-shrink: 0;
+}
+.frame header,
+.frame footer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.frame strong {
+  margin-right: auto;
+  font-size: 15px;
+}
+.frame button,
+.frame input:not([type='checkbox']) {
+  box-sizing: border-box;
+  font: inherit;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 7px;
+  background: var(--field);
+  color: inherit;
+}
+.frame button {
+  cursor: pointer;
+  color: var(--accent);
+  font-weight: 600;
+}
+.frame button:hover {
+  background: var(--surface-hover);
+}
+.frame button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.frame input:not([type='checkbox']) {
+  display: block;
+  width: 100%;
+  margin-top: 3px;
+}
+.frame [role='alert'] {
+  color: var(--error);
+}
+.frame svg {
+  display: block;
+  width: min(100%, 280px);
+  margin: auto;
+}
+.frame p {
+  margin: 0;
+}
+.frame progress {
+  width: 100%;
+}

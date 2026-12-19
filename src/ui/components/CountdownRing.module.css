@@ -1,0 +1,29 @@
+.ring {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  display: block;
+  border-radius: 50%;
+  background: radial-gradient(
+    closest-side,
+    transparent 73%,
+    var(--ring-track) 73%,
+    var(--ring-track) 94%,
+    transparent 94%
+  );
+}
+
+.progress {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2.5;
+  stroke-dasharray: 62.83185;
+  stroke-linecap: round;
+  transform: rotate(-90deg);
+  transform-origin: center;
+  transition: none;
+}
+
+.warning {
+  stroke: var(--env-prod);
+}

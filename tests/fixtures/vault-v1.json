@@ -1,0 +1,20 @@
+{
+  "format": "totp-tree-vault",
+  "version": 1,
+  "kdf": {
+    "name": "PBKDF2",
+    "hash": "SHA-256",
+    "iterations": 1000,
+    "salt": "zrfQ4YR+gvGm5bTCTpelcg=="
+  },
+  "wrappedKey": {
+    "iv": "iJOTqrVsOHi78BD2",
+    "ct": "1iWBX4Yyu4Dq227oDZQtgav9jnQqxylTa5bC2A3BUmv8VEtx0zcrnSGPzALlYahP"
+  },
+  "data": {
+    "iv": "4WsnQ9W3it6AYNJT",
+    "ct": "JNnpUPxU7GDaN1PwdohJ+ywNqnCc2jY3ED88TaxZyUxwk2K4ui67/oVJ0BTx4+QFfGGr9xSDvilVNOPEN8/CXctsuyHTCLwJ8r6qfoT0Il+m6mU6r3COtl5FzjHudpxJ2R+Cs7xJwt1Phn2xD7UnOeNTPZd9PCkjpDoKt4YxDuRcMIluFgJvrMQmsKV8iQC9gDj9Sa+vQUgPmwGvyxkDVo51JJDrPaol4eYDvB9lYoHOvMkRCO85QtkKl95LFvyaRRaoMG8SVAW8HLATe0ekSkwUSrrMAahYEAMlcqbYuefKh6/i6uRKSRGLhPdF3fXVxfKAQaNZgaTbVZxEXtbqVhAU3p8oXL3INNm91FRcAM21h6Uq3sGAwSQ5y4aO7bogFh6YyYNfiA8ksHV69F3+saImdv6lNPDXcA1jkX158RDxpqIh5yJMw+jbkrmXYIVJO4WVu+hQVf2j6eKx/LyZKX9xz+FwgEHIRcoP2XhzikcVxhjWmHHuTzI//MCVPI0P4EZPu016pQR280hVvOooZADMuhL8"
+  },
+  "rev": 1,
+  "updatedAt": 1700000000000
+}
