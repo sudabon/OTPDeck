@@ -283,7 +283,7 @@ export function ImportDialog({ store, request, fallback }: ImportDialogProps) {
         store.browse.getState().showToast({
           message: SUPERSEDED_SAVE_FAILED_MESSAGE,
           tone: 'error',
-          durationMs: 4000,
+          durationMs: 10_000,
         });
       }
     };
@@ -311,11 +311,13 @@ export function ImportDialog({ store, request, fallback }: ImportDialogProps) {
 
       const isCurrent = store.browse.getState().pendingImport === request;
       if (!result.ok) {
+        const { code } = result.error;
+        if (code !== 'NOT_FOUND') logger.error(`Import save failed: ${code}`);
         if (!isCurrent) {
           notifySupersededFailure();
           return;
         }
-        if (result.error.code === 'NOT_FOUND') {
+        if (code === 'NOT_FOUND') {
           setSaveError(TARGET_NOT_FOUND_MESSAGE);
         } else {
           setSaveError('保存に失敗しました。もう一度お試しください');

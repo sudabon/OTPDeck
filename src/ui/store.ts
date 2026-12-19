@@ -57,6 +57,7 @@ import {
 import { createClockStore, type ClockStore } from './clock';
 import { createCodeCache, type CodeCache } from './codeCache';
 import type { EditKind } from './edit/messages';
+import { DISCARDED_IMPORT_MESSAGE } from './importMessages';
 
 export const MAX_RECENT_ENTRIES = 5;
 export const LAST_USED_DEBOUNCE_MS = 5000;
@@ -1005,9 +1006,7 @@ export function createPanelStore({
     codeCache.clear();
     const { pendingImport, bulkImportResult, hasImportDraft } = browse.getState();
     const notice =
-      pendingImport || bulkImportResult || hasImportDraft
-        ? '保存前の取り込みを破棄しました。サイト側で2段階認証の設定を終えている場合は、QRコードを再表示して登録し直してください。'
-        : null;
+      pendingImport || bulkImportResult || hasImportDraft ? DISCARDED_IMPORT_MESSAGE : null;
     browse.getState().reset();
     if (state.status === 'loading') {
       // ロック通知後は削除できなかった鍵で再開せず、ボールトの有無だけを確認する。

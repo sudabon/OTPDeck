@@ -143,9 +143,16 @@ async function readBackup(
   }
   if (!ct) return { ok: false, error: 'DECRYPT_FAILED' };
 
+  let key: CryptoKey;
+  try {
+    key = await deriveKek(password, salt, kdf.iterations);
+  } catch (error) {
+    logger.error(`Backup key derivation failed: ${errorName(error)}`);
+    return { ok: false, error: 'UNEXPECTED_ERROR' };
+  }
+
   let bytes: Uint8Array;
   try {
-    const key = await deriveKek(password, salt, kdf.iterations);
     bytes = new Uint8Array(
       await crypto.subtle.decrypt({ name: 'AES-GCM', iv, additionalData }, key, ct),
     );

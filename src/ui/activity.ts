@@ -1,3 +1,4 @@
+import { logger } from '../logging/logger';
 import { broadcast } from '../messaging/types';
 
 type ActivityDocument = Pick<
@@ -26,7 +27,7 @@ export function trackActivity(
   function notify() {
     timer = undefined;
     next = Date.now() + 10_000;
-    void send({ type: 'ACTIVITY' });
+    void send({ type: 'ACTIVITY' }).catch(() => logger.warn('ACTIVITY を送信できませんでした'));
   }
   function activity() {
     if (timer !== undefined) return;

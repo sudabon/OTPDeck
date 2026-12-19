@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
 import { Toast } from '../../../src/ui/components/Toast';
@@ -30,8 +30,7 @@ test.each([false, true])(
     expect(document.activeElement).toBe(screen.getByText('最初'));
     if (removed) trigger.remove();
     view.unmount();
-    await Promise.resolve();
-    expect(document.activeElement).toBe(removed ? alternative : trigger);
+    await waitFor(() => expect(document.activeElement).toBe(removed ? alternative : trigger));
     trigger.remove();
     alternative.remove();
   },
@@ -106,7 +105,7 @@ test('モーダル表示中は Toast が最前面の dialog 内に描画され�
   expect(container.contains(screen.getByTestId('toast'))).toBe(true);
 });
 
-test('開いた要素が無効化されていると fallback や背後のモーダル・検索欄へフォーカスを移す', async () => {
+test('開いた要素が無効化されていると fallback へフォーカスを移す', async () => {
   const browse = createBrowseStore();
   const trigger = document.createElement('button');
   const alternative = document.createElement('button');
@@ -120,52 +119,43 @@ test('開いた要素が無効化されていると fallback や背後のモー�
   );
   trigger.disabled = true;
   view.unmount();
-  await Promise.resolve();
-  expect(document.activeElement).toBe(alternative);
+  await waitFor(() => expect(document.activeElement).toBe(alternative));
+  trigger.remove();
+  alternative.remove();
+});
 
-  // fallback が無く背後にモーダルがある場合は背後のモーダルの最初の操作対象へ戻る
-  const nested = render(
-    <div>
-      <Modal browse={browse} label="親モーダル" className="">
-        <button data-autofocus>親の主入力</button>
-        <button disabled>無効ボタン</button>
-      </Modal>
-    </div>,
+test('開いた要素が無効で fallback が無ければ親モーダルの主入力へ戻る', async () => {
+  const browse = createBrowseStore();
+  const parent = (
+    <Modal browse={browse} label="親モーダル" className="">
+      <button data-autofocus>親の主入力</button>
+      <button>子を開く</button>
+    </Modal>
   );
-  const disabledInParent = screen.getByRole('button', { name: '無効ボタン' }) as HTMLButtonElement;
-  disabledInParent.disabled = false;
-  disabledInParent.focus();
+  const nested = render(<div>{parent}</div>);
+  const opener = screen.getByRole('button', { name: '子を開く' });
+  opener.focus();
   nested.rerender(
     <div>
-      <Modal browse={browse} label="親モーダル" className="">
-        <button data-autofocus>親の主入力</button>
-        <button disabled>無効ボタン</button>
-      </Modal>
+      {parent}
       <Modal browse={browse} label="子モーダル" className="">
         <button>子の操作</button>
       </Modal>
     </div>,
   );
-  disabledInParent.disabled = true;
-  nested.rerender(
-    <div>
-      <Modal browse={browse} label="親モーダル" className="">
-        <button data-autofocus>親の主入力</button>
-        <button disabled>無効ボタン</button>
-      </Modal>
-    </div>,
+  opener.setAttribute('disabled', '');
+  nested.rerender(<div>{parent}</div>);
+  await waitFor(() =>
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '親の主入力' })),
   );
-  await Promise.resolve();
-  expect(document.activeElement).toBe(screen.getByRole('button', { name: '親の主入力' }));
-  nested.unmount();
-  trigger.remove();
-  alternative.remove();
-  await Promise.resolve();
+});
 
-  // 開いた要素が body かつ背後にモーダルが無い場合は検索欄へ移る
+test('開いた要素が body で背後にモーダルが無ければ先頭のボタンより検索欄を優先する', async () => {
+  const browse = createBrowseStore();
   expect(document.activeElement).toBe(document.body);
   const browseView = render(
     <div data-browse>
+      <button>戻る</button>
       <input type="search" aria-label="検索" />
       <Modal browse={browse} label="自動モーダル" className="">
         <button>閉じる</button>
@@ -174,9 +164,11 @@ test('開いた要素が無効化されていると fallback や背後のモー�
   );
   browseView.rerender(
     <div data-browse>
+      <button>戻る</button>
       <input type="search" aria-label="検索" />
     </div>,
   );
-  await Promise.resolve();
-  expect(document.activeElement).toBe(screen.getByRole('searchbox', { name: '検索' }));
+  await waitFor(() =>
+    expect(document.activeElement).toBe(screen.getByRole('searchbox', { name: '検索' })),
+  );
 });

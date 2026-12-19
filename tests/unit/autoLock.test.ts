@@ -48,6 +48,24 @@ test('先頭と末尾の操作を10秒間隔で送り、ロック後は送らな
   expect(send).toHaveBeenCalledTimes(4);
 });
 
+test('ACTIVITY の送信失敗を警告し、次の操作も通知する', async () => {
+  vi.useFakeTimers();
+  const target = new EventTarget();
+  const send = vi.fn(async () => {}).mockRejectedValueOnce(new Error('send failed'));
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const stop = trackActivity(target, send);
+  try {
+    target.dispatchEvent(new Event('keydown'));
+    target.dispatchEvent(new Event('wheel'));
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(warn).toHaveBeenCalledExactlyOnceWith('ACTIVITY を送信できませんでした');
+    expect(send).toHaveBeenCalledTimes(2);
+  } finally {
+    stop();
+    warn.mockRestore();
+  }
+});
+
 test('hidden または pagehide で予約中の ACTIVITY を即時に1回だけ送り、予約が無ければ送らない', () => {
   vi.useFakeTimers();
   const doc = Object.assign(new EventTarget(), {

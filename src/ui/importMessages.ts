@@ -27,7 +27,10 @@ export const DUPLICATE_FOLDER_WARNING = '同じ名前のフォルダが既にあ
 export const DEPTH_EXCEEDED_REASON = '階層の上限(3段)を超えます';
 export const CYCLE_REASON = '移動するフォルダ自身とその中には移動できません';
 export const TARGET_NOT_FOUND_MESSAGE = '保存先のフォルダが見つかりません。選び直してください';
-export const SUPERSEDED_SAVE_FAILED_MESSAGE = '前の取り込みを保存できませんでした';
+const REREGISTER_GUIDANCE =
+  'サイト側で2段階認証の設定を終えている場合は、QRコードを再表示して登録し直してください。';
+export const DISCARDED_IMPORT_MESSAGE = `保存前の取り込みを破棄しました。${REREGISTER_GUIDANCE}`;
+export const SUPERSEDED_SAVE_FAILED_MESSAGE = `前の取り込みを保存できませんでした。${REREGISTER_GUIDANCE}`;
 export const STEAM_BLIZZARD_NOTICE = 'Steam・Blizzard のアカウントを除いて書き出してください';
 
 export function formatNotTotpQrMessage(preview: string): string {

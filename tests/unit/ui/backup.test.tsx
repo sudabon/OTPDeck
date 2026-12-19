@@ -99,7 +99,9 @@ test('復号失敗、形式、内容エラーでは書き込まない', async ()
   try {
     await load();
     expect(
-      screen.getByText('バックアップの読み込み中に予期しないエラーが発生しました'),
+      screen.getByText(
+        'バックアップの読み込み中に予期しないエラーが発生しました。もう一度お試しください。',
+      ),
     ).toBeTruthy();
   } finally {
     decryptSpy.mockRestore();

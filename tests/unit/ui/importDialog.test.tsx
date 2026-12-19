@@ -104,7 +104,7 @@ test('保存中は閉じられず、保存完了時に後続の取り込みを�
   expect(screen.getByLabelText('ロール')).toHaveProperty('value', 'next');
 });
 
-test.each(['not-found', 'exception'] as const)(
+test.each(['NOT_FOUND', 'DEPTH_EXCEEDED', 'exception'] as const)(
   '保存中に次の取り込みで置き換わったあと失敗するとトーストで通知する (%s)',
   async (failureKind) => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -113,20 +113,13 @@ test.each(['not-found', 'exception'] as const)(
     store.browse.getState().startImport(request);
     render(<Panel store={store} />);
 
-    let resolveMutate!: (value: {
-      ok: false;
-      error: { code: 'NOT_FOUND'; nodeId: string };
-    }) => void;
+    let resolveMutate!: (value: { ok: false; error: TreeError }) => void;
     let rejectMutate!: (reason: Error) => void;
-    const pendingMutate = new Promise<{ ok: false; error: { code: 'NOT_FOUND'; nodeId: string } }>(
-      (resolve, reject) => {
-        resolveMutate = resolve;
-        rejectMutate = reject;
-      },
-    );
-    vi.spyOn(store.repo, 'mutate').mockReturnValueOnce(
-      pendingMutate as ReturnType<typeof store.repo.mutate>,
-    );
+    const pendingMutate = new Promise<{ ok: false; error: TreeError }>((resolve, reject) => {
+      resolveMutate = resolve;
+      rejectMutate = reject;
+    });
+    vi.spyOn(store.repo, 'mutate').mockReturnValueOnce(pendingMutate);
 
     const dialog = screen.getByRole('dialog', { name: '取り込み' });
     await user.click(within(dialog).getByRole('button', { name: '保存' }));
@@ -135,17 +128,23 @@ test.each(['not-found', 'exception'] as const)(
     act(() => store.browse.getState().startImport(next));
 
     await act(async () => {
-      if (failureKind === 'not-found') {
-        resolveMutate({ ok: false, error: { code: 'NOT_FOUND', nodeId: 'missing' } });
-      } else {
+      if (failureKind === 'exception') {
         rejectMutate(new Error('storage write failed'));
+      } else {
+        resolveMutate({ ok: false, error: { code: failureKind, nodeId: 'private-node' } });
       }
       await pendingMutate.catch(() => {});
     });
 
     expect(store.browse.getState().pendingImport).toBe(next);
-    expect(screen.getByTestId('toast').textContent).toContain('前の取り込みを保存できませんでした');
-    consoleError.mockRestore();
+    expect(screen.getByTestId('toast').textContent).toBe(
+      '前の取り込みを保存できませんでした。サイト側で2段階認証の設定を終えている場合は、QRコードを再表示して登録し直してください。',
+    );
+    expect(store.browse.getState().toast?.durationMs).toBe(10_000);
+    if (failureKind === 'NOT_FOUND') expect(consoleError).not.toHaveBeenCalled();
+    if (failureKind === 'DEPTH_EXCEEDED') {
+      expect(consoleError).toHaveBeenCalledExactlyOnceWith('Import save failed: DEPTH_EXCEEDED');
+    }
   },
 );
 

@@ -324,6 +324,11 @@ test('ロック中に読み取った結果は保留し、ロック解除後に�
   await expect(panel.locator('#import-issuer')).toHaveValue(E2E_ISSUER);
   await expect(panel.locator('#import-account')).toHaveValue(E2E_ACCOUNT);
   await expect(pending).toHaveCount(0);
+  await panel
+    .getByRole('dialog', { name: '取り込み' })
+    .getByRole('button', { name: 'キャンセル' })
+    .click();
+  await expect(panel.getByRole('searchbox', { name: '検索' })).toBeFocused();
 });
 
 test('保留はサイドパネルを開き直すと消える', async ({ context, panel }) => {
