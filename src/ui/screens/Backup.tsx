@@ -10,6 +10,7 @@ import { ConfirmDialog } from '../dialogs/ConfirmDialog';
 import { ExportFrame } from '../dialogs/ExportFrame';
 import { ExportPrompt, prompts } from '../dialogs/ExportPrompt';
 import { saveBlob } from '../download';
+import { sameIgnoringUsage } from '../edit/undoSnapshot';
 import { errorMessage, type PanelStore } from '../store';
 
 const errors = {
@@ -29,16 +30,18 @@ function counts(v: Vault) {
   const trash = nodes.filter((n) => !isOnTree(v, n.id)).length;
   return { entries, folders: nodes.length - entries, trash };
 }
+type Replacement = { confirmedVault: Vault };
 type Step =
   | 'home'
   | 'encrypt'
   | 'restore'
   | 'warn'
   | 'confirm'
+  | 'reconfirm'
   | 'confirmRoot'
   | 'list'
   | 'backup'
-  | 'replace';
+  | Replacement;
 export function Backup({ store, vault }: { store: PanelStore; vault: Vault }) {
   const [step, setStep] = useState<Step>('home');
   const [file, setFile] = useState<File>();
@@ -59,6 +62,7 @@ export function Backup({ store, vault }: { store: PanelStore; vault: Vault }) {
       setRepeat('');
       setData(undefined);
       setFile(undefined);
+      setStep('home');
     });
     return () => {
       active.current = false;
@@ -123,22 +127,28 @@ export function Backup({ store, vault }: { store: PanelStore; vault: Vault }) {
       }
     });
   }
-  function restore(backup: Vault, mode: 'replace' | 'folder' | 'root') {
+  function restore(backup: Vault, mode: Replacement | 'folder' | 'root') {
     return run(async () => {
-      if (mode !== 'replace') await store.flushLastUsed();
+      const replacing = typeof mode === 'object';
+      if (!replacing) await store.flushLastUsed();
       if (!active.current) return;
       const now = Date.now();
       const folderName = '復元 ' + localDate(new Date(now)).day;
       const options = { now, newId: () => crypto.randomUUID() };
-      const result = await store.repo.mutate<'DEPTH_EXCEEDED'>((current) => {
-        if (mode === 'replace') return { ok: true, value: backup };
+      const result = await store.repo.mutate<'DEPTH_EXCEEDED' | 'OUTDATED'>((current) => {
+        if (replacing) {
+          if (!sameIgnoringUsage(current, mode.confirmedVault))
+            return { ok: false, error: 'OUTDATED' };
+          return { ok: true, value: backup };
+        }
         if (mode === 'root')
           return { ok: true, value: mergeBackupAtRoot(current, backup, options) };
         return mergeBackupAsFolder(current, backup, { ...options, folderName });
       });
       if (!active.current) return;
       if (!result.ok) {
-        setError(errors[result.error]);
+        if (result.error === 'OUTDATED') setStep('reconfirm');
+        else setError(errors[result.error]);
         return;
       }
       const root = result.value.nodes[ROOT_ID] as FolderNode;
@@ -147,10 +157,9 @@ export function Backup({ store, vault }: { store: PanelStore; vault: Vault }) {
       if (mode === 'folder') browse.openFolder(root.children.at(-1)!, result.value);
       const destination = mode === 'root' ? 'ホーム直下' : '「' + folderName + '」';
       browse.showToast({
-        message:
-          mode === 'replace'
-            ? 'バックアップから復元しました'
-            : countEntries(backup, ROOT_ID) + '件のエントリを' + destination + 'に追加しました',
+        message: replacing
+          ? 'バックアップから復元しました'
+          : countEntries(backup, ROOT_ID) + '件のエントリを' + destination + 'に追加しました',
       });
     });
   }
@@ -275,22 +284,25 @@ export function Backup({ store, vault }: { store: PanelStore; vault: Vault }) {
           }}
         />
       )}
-      {step === 'confirm' && summary && (
+      {(step === 'confirm' || step === 'reconfirm') && summary && (
         <ConfirmDialog
           browse={store.browse}
           overlayId="replace"
           title="ボールトの置き換え"
-          message={`現在のエントリ${counts(vault).entries}件（ゴミ箱を含む）が失われ、バックアップの${summary.entries}件に置き換わります。先に現在のボールトのバックアップを書き出すことをおすすめします`}
+          message={
+            (step === 'reconfirm' ? 'ボールトが変更されました。もう一度確認してください。' : '') +
+            `現在のエントリ${counts(vault).entries}件（ゴミ箱を含む）が失われ、バックアップの${summary.entries}件に置き換わります。先に現在のボールトのバックアップを書き出すことをおすすめします`
+          }
           confirmLabel="続ける"
           danger
           onCancel={() => setStep('restore')}
-          onConfirm={() => setStep('replace')}
+          onConfirm={() => setStep({ confirmedVault: vault })}
         />
       )}
-      {(step === 'backup' || step === 'replace' || step === 'list') && (
+      {(step === 'backup' || typeof step === 'object' || step === 'list') && (
         <ExportPrompt
           store={store}
-          action={step}
+          action={typeof step === 'object' ? 'replace' : step}
           onCancel={() => setStep(data ? 'restore' : 'home')}
           onConfirm={() => {
             setError('');
@@ -307,7 +319,7 @@ export function Backup({ store, vault }: { store: PanelStore; vault: Vault }) {
               return;
             }
             setStep('restore');
-            if (data) return restore(data, 'replace');
+            if (data) return restore(data, step);
           }}
         />
       )}

@@ -85,6 +85,7 @@ import {
   DEPTH_EXCEEDED_MESSAGE,
   EDIT_SUCCESS_MESSAGES,
   formatTrashConfirmMessage,
+  type EditError,
 } from '../edit/messages';
 import { formatEntryCopyLabel, formatPath } from '../format';
 import { isFocusLost, useInitialFocus } from '../focus';
@@ -174,7 +175,8 @@ export function Browse({ store, headerActions }: BrowseProps) {
     position: RowMenuPosition;
     recent: boolean;
   } | null>(null);
-  const [renamingRecent, setRenamingRecent] = useState(false);
+  const [renameStart, setRenameStart] = useState({ name: '', recent: false });
+  const renamingRecent = renameStart.recent;
   const [editingEntryId, setEditingEntryId] = useState<NodeId | null>(null);
   const [moveTargetIds, setMoveTargetIds] = useState<NodeId[] | null>(null);
   const [deleteTargetIds, setDeleteTargetIds] = useState<NodeId[] | null>(null);
@@ -521,10 +523,12 @@ export function Browse({ store, headerActions }: BrowseProps) {
 
   const handleStartRename = useCallback(
     (nodeId: NodeId, recent = false) => {
-      setRenamingRecent(recent);
+      const node = vault?.nodes[nodeId];
+      if (!node) return;
+      setRenameStart({ name: node.name, recent });
       store.browse.getState().startRenaming(nodeId);
     },
-    [store],
+    [store, vault],
   );
 
   const handleCommitRename = useCallback(
@@ -532,12 +536,18 @@ export function Browse({ store, headerActions }: BrowseProps) {
       const targetKey = `${isSearching ? 'search' : renamingRecent ? 'recent' : 'item'}:${node.id}`;
       store.browse.getState().stopRenaming();
       scheduleFocusFallback([targetKey]);
-      if (nextName === node.name) return;
-      void runEdit(store, 'rename', (v) => rename(v, node.id, nextName)).then(() => {
+      if (nextName === renameStart.name.trim()) return;
+      void runEdit<EditError>(store, 'rename', (v) => {
+        const current = v.nodes[node.id];
+        if (current && current.name !== renameStart.name) {
+          return { ok: false, error: { code: 'OUTDATED' } };
+        }
+        return rename(v, node.id, nextName);
+      }).then(() => {
         scheduleFocusFallback([targetKey]);
       });
     },
-    [store, isSearching, renamingRecent, scheduleFocusFallback],
+    [store, isSearching, renamingRecent, renameStart.name, scheduleFocusFallback],
   );
 
   const handleCancelRename = useCallback(() => {
@@ -945,7 +955,7 @@ export function Browse({ store, headerActions }: BrowseProps) {
       const exclude = new Set<NodeId>([node.id]);
       return (
         <InlineNameInput
-          initialValue={node.name}
+          initialValue={renameStart.name}
           selectAllOnMount={true}
           ariaLabel="名前を変更"
           suggestEnvTagEnabled={false}
@@ -957,7 +967,7 @@ export function Browse({ store, headerActions }: BrowseProps) {
         />
       );
     },
-    [vault, handleCommitRename, handleCancelRename],
+    [vault, renameStart.name, handleCommitRename, handleCancelRename],
   );
 
   const deleteConfirmInfo = useMemo(() => {
@@ -1145,6 +1155,7 @@ export function Browse({ store, headerActions }: BrowseProps) {
           {isSearching ? (
             <Search
               entryMeta={entryMeta}
+              editMode={editMode}
               query={normalizedQuery}
               hits={searchHits}
               showNextWithin={showNextWithin}
@@ -1189,6 +1200,8 @@ export function Browse({ store, headerActions }: BrowseProps) {
                           onRowFocus={handleRowFocus}
                           onCopy={handleCopyCurrent}
                           onCopyNext={handleCopyNext}
+                          editMode={editMode}
+                          showEditControls={false}
                           isRenaming={isRenaming}
                           renameSlot={isRenaming ? renderRenameSlot(entry) : undefined}
                           onOpenMenu={handleOpenRecentMenu}

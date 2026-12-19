@@ -47,6 +47,62 @@ test('一括保存中は戻る・キャンセル・Esc で閉じず、後続の�
 });
 
 describe('BulkImport (10.1–10.4)', () => {
+  test('別の一覧を貼り付けたら再読み込みまで古いプレビューを取り込めない', async () => {
+    const { store, setupUser, disconnect } = await createUnlockedHarness();
+    const user = setupUser();
+    store.browse.getState().openBulkImport();
+    render(<Panel store={store} />);
+    const dialog = within(screen.getByRole('dialog', { name: '一括取り込み' }));
+    const input = dialog.getByRole('textbox');
+    const read = dialog.getByRole('button', { name: '読み込む' });
+    const save = dialog.getByRole('button', { name: '取り込む' });
+    await user.click(input);
+    await user.paste('otpauth://totp/first?secret=JBSWY3DPEHPK3PXP');
+    await user.click(read);
+    expect(save).toHaveProperty('disabled', false);
+    const second = 'otpauth://totp/second?secret=GEZDGNBVGY3TQOJQ';
+    await user.click(input);
+    await user.paste(second);
+    expect(save).toHaveProperty('disabled', true);
+    expect(dialog.queryByTestId('bulk-preview')).toBeNull();
+    expect(store.browse.getState().hasImportDraft).toBe(true);
+    await user.click(save);
+    expect(input).toHaveProperty('value', second);
+    expect(countEntries(store.getSnapshot().vault!, ROOT_ID)).toBe(0);
+    await user.click(read);
+    await user.click(save);
+    await screen.findByText('1件を取り込みました');
+    expect(
+      Object.values(store.getSnapshot().vault!.nodes)
+        .filter((n) => n.kind === 'entry')
+        .map((n) => n.name),
+    ).toEqual(['second']);
+    disconnect();
+  });
+
+  test('古いファイルの読み込みが完了しても新しい入力を上書きしない', async () => {
+    const { store, disconnect } = await createUnlockedHarness();
+    store.browse.getState().openBulkImport();
+    render(<Panel store={store} />);
+    let finish!: (value: string) => void;
+    const pending = new Promise<string>((resolve) => {
+      finish = resolve;
+    });
+    fireEvent.change(screen.getByLabelText('.txt ファイルを選択'), {
+      target: { files: [{ text: () => pending }] },
+    });
+    const input = screen.getByLabelText('otpauth URI 一覧（1行に1件）');
+    const next = 'otpauth://totp/second?secret=GEZDGNBVGY3TQOJQ';
+    fireEvent.change(input, { target: { value: next } });
+    await act(async () => {
+      finish('otpauth://totp/first?secret=JBSWY3DPEHPK3PXP');
+      await pending;
+    });
+    expect(input).toHaveProperty('value', next);
+    expect(store.browse.getState().bulkImportResult).toBeNull();
+    disconnect();
+  });
+
   test('入力欄属性、Steam 案内、テキスト読み込み後のクリア、シークレット非描画、一括登録とホーム遷移・トースト', async () => {
     const { store, setupUser, disconnect } = await createUnlockedHarness(
       createEmptyVault({ now: 1000 }),

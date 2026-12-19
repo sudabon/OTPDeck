@@ -193,6 +193,32 @@ test('3段のバックアップは確認後にだけホーム直下に追加さ�
   await expect(p.getByTestId('folder-list')).toContainText('admin');
 });
 
+test('置き換え確認後に別パネルで追加されたエントリは再読み込み後も残る', async ({
+  panel,
+  context,
+  extensionId,
+  sw,
+}) => {
+  await addEntryViaUi(panel, 'original');
+  const file = await downloadBackup(panel);
+  await btn(panel, 'バックアップから復元');
+  await panel.getByLabel('バックアップファイル').setInputFiles(await file.path());
+  await panel.getByLabel(label).fill(password);
+  await btn(panel, '読み込む');
+  await btn(panel, '置き換え');
+  const confirm = panel.getByTestId('confirm-dialog-replace');
+  await expect(confirm).toContainText('現在のエントリ1件');
+  await btn(panel, '続ける');
+  const other = await openSecondPanelTab(context, extensionId);
+  await addEntryViaUi(other, 'added');
+  const rev = await getVaultRev(sw);
+  await auth(panel);
+  await expect(confirm).toContainText('現在のエントリ2件');
+  expect(await getVaultRev(sw)).toBe(rev);
+  await panel.reload();
+  await expect(panel.getByTestId('folder-list')).toContainText('added');
+});
+
 test('10.4 別プロファイルへの置き換え', async ({ panel: p }) => {
   await seed(p, 1);
   const file = await downloadBackup(p);

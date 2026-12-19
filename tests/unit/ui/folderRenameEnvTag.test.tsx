@@ -1,7 +1,13 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { addEntry, createEmptyVault, createFolder, updateEntry } from '../../../src/core/tree';
+import {
+  addEntry,
+  createEmptyVault,
+  createFolder,
+  rename,
+  updateEntry,
+} from '../../../src/core/tree';
 import {
   ROOT_ID,
   type FolderNode,
@@ -25,6 +31,36 @@ function unwrap(res: Result<Vault, TreeError>): Vault {
 }
 
 describe('フォルダ作成・名前変更・環境タグ (4.1–4.4)', () => {
+  test.each(['未入力でフォーカス移動', '入力して確定'])(
+    '別パネルの改名を上書きしない（%s）',
+    async (action) => {
+      const { vault, ids } = createSmallVault();
+      const { store, setupUser, local, disconnect } = await createUnlockedHarness(vault);
+      const user = setupUser();
+      render(<Panel store={store} />);
+      await user.click(screen.getByTestId(`row-menu-button-${ids.personal}`));
+      await user.click(screen.getByRole('menuitem', { name: '名前を変更' }));
+      const input = screen.getByTestId('rename-input');
+      await act(async () => {
+        await store.repo.mutate((current) => rename(current, ids.personal, 'EditedInB'));
+      });
+      local.set.mockClear();
+      const mutate = vi.spyOn(store.repo, 'mutate');
+      if (action === '未入力でフォーカス移動') {
+        await user.click(screen.getByRole('searchbox'));
+        expect(mutate).not.toHaveBeenCalled();
+      } else {
+        await user.clear(input);
+        await user.type(input, 'EditedInA{Enter}');
+        expect((await screen.findByTestId('toast')).textContent).toContain('名前が変更');
+      }
+      expect(store.getSnapshot().vault?.nodes[ids.personal]?.name).toBe('EditedInB');
+      expect(local.set).not.toHaveBeenCalled();
+      expect(store.browse.getState().edit.undo).toBeNull();
+      disconnect();
+    },
+  );
+
   test('最近使った行と一覧の両方にある場合も操作した行だけで名前を変更する', async () => {
     const { vault, ids } = createSmallVault();
     const recent = unwrap(updateEntry(vault, ids.personal, { lastUsedAt: 2000 }));

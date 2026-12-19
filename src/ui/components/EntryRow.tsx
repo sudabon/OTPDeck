@@ -31,6 +31,7 @@ export interface EntryRowProps {
   onCopy: (entryId: string) => void;
   onCopyNext: (entryId: string) => void;
   editMode?: boolean;
+  showEditControls?: boolean;
   selected?: boolean;
   onToggleSelect?: (entryId: string, shiftKey: boolean) => void;
   onStartRename?: (entryId: string) => void;
@@ -91,6 +92,7 @@ export function renderEntryRow(
     onCopy,
     onCopyNext,
     editMode = false,
+    showEditControls = editMode,
     selected = false,
     onToggleSelect,
     onStartRename,
@@ -120,7 +122,7 @@ export function renderEntryRow(
   if (isHighlighted) containerClass += ` ${styles.highlighted}`;
   if (selected) containerClass += ` ${styles.selected}`;
   if (isDragging) containerClass += ` ${styles.dragging}`;
-  if (editMode) containerClass += ` ${styles.editMode}`;
+  if (showEditControls) containerClass += ` ${styles.editMode}`;
 
   const canCopyClick = !editMode && !isRenaming;
 
@@ -155,7 +157,7 @@ export function renderEntryRow(
           : undefined
       }
     >
-      {editMode && (
+      {showEditControls && (
         <input
           type="checkbox"
           className={styles.checkbox}
@@ -174,7 +176,7 @@ export function renderEntryRow(
         />
       )}
 
-      {editMode && (
+      {showEditControls && (
         <IconButton
           ref={dragHandleRef}
           type="button"

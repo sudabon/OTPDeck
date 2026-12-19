@@ -31,6 +31,7 @@ export function BulkImport({ store, vault, onClose }: BulkImportProps) {
   const submitting = useRef(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const inputRevision = useRef(0);
   const activeRef = useRef(true);
 
   useEffect(() => {
@@ -75,6 +76,7 @@ export function BulkImport({ store, vault, onClose }: BulkImportProps) {
 
   const handleParseText = () => {
     if (inputText.trim().length === 0) return;
+    inputRevision.current++;
     const parsed = parseBulkText(inputText, vault);
     store.browse.getState().setBulkImportResult(parsed);
     setInputText('');
@@ -84,18 +86,26 @@ export function BulkImport({ store, vault, onClose }: BulkImportProps) {
   const handleFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
+    const revision = ++inputRevision.current;
+    store.browse.setState({ bulkImportResult: null });
+    setErrorMessage(null);
     try {
       const content = await file.text();
-      if (!activeRef.current || submitting.current || store.getSnapshot().status !== 'unlocked')
+      const current = store.getSnapshot().vault;
+      if (
+        !activeRef.current ||
+        submitting.current ||
+        revision !== inputRevision.current ||
+        !current
+      )
         return;
-      const parsed = parseBulkText(content, vault);
-      if (!activeRef.current || store.getSnapshot().status !== 'unlocked') return;
+      const parsed = parseBulkText(content, current);
       store.browse.getState().setBulkImportResult(parsed);
       setInputText('');
       setErrorMessage(null);
     } catch (error) {
       logger.error(error);
-      if (activeRef.current) {
+      if (activeRef.current && revision === inputRevision.current) {
         setErrorMessage('ファイルを読み込めませんでした');
       }
     } finally {
@@ -189,8 +199,13 @@ export function BulkImport({ store, vault, onClose }: BulkImportProps) {
             autoCapitalize="off"
             placeholder="otpauth://totp/..."
             onChange={(event) => {
+              inputRevision.current++;
               setInputText(event.target.value);
-              store.browse.setState({ hasImportDraft: !!event.target.value.trim() });
+              setErrorMessage(null);
+              store.browse.setState({
+                bulkImportResult: null,
+                hasImportDraft: !!event.target.value.trim(),
+              });
             }}
           />
           <div className={styles.inputActions}>

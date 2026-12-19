@@ -17,6 +17,7 @@ import {
   listChildFolders,
   listRootFolders,
   type FolderChoice,
+  type ImportDefaults,
 } from '../../core/importDefaults';
 import { applyImport } from '../../core/importOp';
 import { parsePeriodInput } from '../../core/otpParams';
@@ -30,6 +31,7 @@ import {
   type FolderNode,
   type NodeId,
   type OtpParams,
+  type TreeError,
 } from '../../core/types';
 import { createCodeCache } from '../codeCache';
 import { focusable, isFocusLost } from '../focus';
@@ -81,39 +83,22 @@ export function ImportDialog({ store, request, fallback }: ImportDialogProps) {
     };
   }, [store, tempCodeCache]);
 
-  // 開いた時点で初期値と重複を1回だけ計算する
-  const initialData = useMemo(() => {
-    if (!vault) {
-      return {
-        defaults: {
-          service: { kind: 'none' } as FolderChoice,
-          env: { kind: 'none' } as FolderChoice,
-          deepFolderId: null as NodeId | null,
-          deepFolderPath: null as string[] | null,
+  // 入力の初期値はダイアログを開いた時点で固定し、重複だけは最新のボールトで判定する。
+  const [defaults] = useState<ImportDefaults>(() =>
+    vault
+      ? computeImportDefaults(vault, request)
+      : {
+          service: { kind: 'none' },
+          env: { kind: 'none' },
+          deepFolderId: null,
+          deepFolderPath: null,
           roleName: request.account?.trim() ?? '',
         },
-        duplicate: null,
-      };
-    }
-    return {
-      defaults: computeImportDefaults(vault, {
-        openedAt: request.openedAt,
-        issuer: request.issuer,
-        account: request.account,
-        source: request.source,
-      }),
-      duplicate: findDuplicateEntry(vault, request.otp.secret),
-    };
-    // request が切り替わったときだけ初期計算を行う（ユーザー入力を優先するため vault 更新では再計算しない）
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [request]);
-
-  const [serviceInput, setServiceInput] = useState(initialData.defaults.service);
-  const [envInput, setEnvInput] = useState(initialData.defaults.env);
-  const [deepFolderId, setDeepFolderId] = useState<NodeId | null>(
-    initialData.defaults.deepFolderId,
   );
-  const [roleName, setRoleName] = useState(initialData.defaults.roleName);
+  const [serviceInput, setServiceInput] = useState(defaults.service);
+  const [envInput, setEnvInput] = useState(defaults.env);
+  const [deepFolderId, setDeepFolderId] = useState(defaults.deepFolderId);
+  const [roleName, setRoleName] = useState(defaults.roleName);
   const [issuer, setIssuer] = useState(request.issuer ?? '');
   const [account, setAccount] = useState(request.account ?? '');
   const [algorithm, setAlgorithm] = useState<Algorithm>(request.otp.algorithm);
@@ -121,13 +106,16 @@ export function ImportDialog({ store, request, fallback }: ImportDialogProps) {
   const [periodText, setPeriodText] = useState(String(request.otp.period));
   const [note, setNote] = useState('');
 
-  const [allowDuplicate, setAllowDuplicate] = useState(false);
+  const [allowedDuplicateId, setAllowedDuplicateId] = useState<NodeId | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const submitting = useRef(false);
 
-  const duplicate = initialData.duplicate;
+  const duplicate = useMemo(
+    () => (vault ? findDuplicateEntry(vault, request.otp.secret) : null),
+    [vault, request.otp.secret],
+  );
 
   const handleCancel = useCallback(() => {
     if (submitting.current) return false;
@@ -198,7 +186,7 @@ export function ImportDialog({ store, request, fallback }: ImportDialogProps) {
 
   const formRef = useRef<HTMLFormElement | null>(null);
   const otherLocationButtonRef = useRef<HTMLButtonElement | null>(null);
-  const showDuplicateBanner = Boolean(duplicate && !allowDuplicate);
+  const showDuplicateBanner = duplicate !== null && duplicate.entryId !== allowedDuplicateId;
   const prevShowDuplicateBanner = useRef(showDuplicateBanner);
 
   useLayoutEffect(() => {
@@ -214,8 +202,7 @@ export function ImportDialog({ store, request, fallback }: ImportDialogProps) {
   const deepFolderDisplayPath = (() => {
     if (!deepFolderId) return null;
     const node = vault.nodes[deepFolderId];
-    if (!node || node.kind !== 'folder')
-      return initialData.defaults.deepFolderPath?.join(' / ') ?? null;
+    if (!node || node.kind !== 'folder') return defaults.deepFolderPath?.join(' / ') ?? null;
     return [...getPath(vault, deepFolderId), node.name].join(' / ');
   })();
 
@@ -227,8 +214,7 @@ export function ImportDialog({ store, request, fallback }: ImportDialogProps) {
         ? serviceChoice.id
         : ROOT_ID);
 
-  const duplicateBlocked = duplicate !== null && !allowDuplicate;
-  const canSave = !saving && !duplicateBlocked && roleName.trim().length > 0 && isPeriodValid;
+  const canSave = !saving && !showDuplicateBanner && roleName.trim().length > 0 && isPeriodValid;
 
   const remaining = secondsRemaining(parsedPeriod, nowMs);
 
@@ -285,7 +271,11 @@ export function ImportDialog({ store, request, fallback }: ImportDialogProps) {
     };
     try {
       let outcome: { targetFolderId: NodeId; entryId: NodeId } | null = null;
-      const result = await store.repo.mutate((currentVault) => {
+      const result = await store.repo.mutate<TreeError | { code: 'DUPLICATE' }>((currentVault) => {
+        const match = findDuplicateEntry(currentVault, previewOtp.secret);
+        if (match && match.entryId !== allowedDuplicateId) {
+          return { ok: false, error: { code: 'DUPLICATE' } };
+        }
         const applied = applyImport(currentVault, {
           destination: deepFolderId
             ? { kind: 'folder', folderId: deepFolderId }
@@ -308,11 +298,14 @@ export function ImportDialog({ store, request, fallback }: ImportDialogProps) {
       const isCurrent = store.browse.getState().pendingImport === request;
       if (!result.ok) {
         const { code } = result.error;
-        if (code !== 'NOT_FOUND') logger.error(`Import save failed: ${code}`);
+        if (code !== 'NOT_FOUND' && code !== 'DUPLICATE')
+          logger.error(`Import save failed: ${code}`);
         if (!isCurrent) {
           notifySupersededFailure();
           return;
         }
+        // mutate は競合時も最新のボールトを反映するため、既存の重複警告で選び直せる。
+        if (code === 'DUPLICATE') return;
         if (code === 'NOT_FOUND') {
           setSaveError(TARGET_NOT_FOUND_MESSAGE);
         } else {
@@ -379,7 +372,7 @@ export function ImportDialog({ store, request, fallback }: ImportDialogProps) {
               />
             </div>
 
-            {duplicate && !allowDuplicate && (
+            {showDuplicateBanner && (
               <div className={styles.duplicateBanner} role="alert" data-testid="duplicate-warning">
                 <p className={styles.duplicateText}>
                   {formatDuplicateEntryWarning(duplicate.displayPath)}
@@ -388,7 +381,7 @@ export function ImportDialog({ store, request, fallback }: ImportDialogProps) {
                   <button
                     type="button"
                     className={styles.secondaryButton}
-                    onClick={() => setAllowDuplicate(true)}
+                    onClick={() => setAllowedDuplicateId(duplicate.entryId)}
                   >
                     両方残す
                   </button>

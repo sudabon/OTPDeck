@@ -2,7 +2,7 @@ import { IconButton } from '../components/IconButton';
 import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { formatActiveFolderPath, getTrashItems, type TrashItem } from '../../core/trashView';
 import { purge, restore } from '../../core/tree';
-import type { NodeId } from '../../core/types';
+import type { NodeId, Vault } from '../../core/types';
 import { Toast } from '../components/Toast';
 import { isFocusLost, useInitialFocus } from '../focus';
 import { PasswordPromptDialog } from '../dialogs/PasswordPromptDialog';
@@ -12,7 +12,9 @@ import {
   formatEmptyTrashTargetDescription,
   formatPurgeTargetDescription,
   formatRestoreToastMessage,
+  type EditError,
 } from '../edit/messages';
+import { sameNodeIgnoringUsage } from '../edit/undoSnapshot';
 import type { PanelStore } from '../store';
 import styles from './Trash.module.css';
 
@@ -21,7 +23,16 @@ export interface TrashProps {
   onBack: () => void;
 }
 
-type PendingPermanentAction = { kind: 'purge'; item: TrashItem } | { kind: 'empty'; ids: NodeId[] };
+type PendingPermanentAction = { vault: Vault } & (
+  { kind: 'purge'; item: TrashItem } | { kind: 'empty'; ids: NodeId[] }
+);
+
+function sameSubtree(before: Vault, current: Vault, id: NodeId): boolean {
+  const a = before.nodes[id];
+  const b = current.nodes[id];
+  if (!a || !b || !sameNodeIgnoringUsage(a, b)) return false;
+  return a.kind === 'entry' || a.children.every((child) => sameSubtree(before, current, child));
+}
 
 function formatDeletedAt(timestamp: number | undefined): string {
   if (timestamp === undefined) return '';
@@ -105,25 +116,21 @@ export function Trash({ store, onBack }: TrashProps) {
     const action = pendingAction;
     const candidates = action.kind === 'purge' ? neighborIds(action.item.node.id) : [];
     setPendingAction(null);
-    if (action.kind === 'purge') {
-      await runEdit(store, 'purge', (v) => purge(v, [action.item.node.id]), {
-        undoable: false,
-      });
-    } else {
-      await runEdit(
-        store,
-        'emptyTrash',
-        (v) => {
-          // 確認後に別ウィンドウでゴミ箱へ移した項目や、復元された項目は完全削除しない。
-          const remaining = action.ids.filter((id) => v.nodes[id]?.deletedAt !== undefined);
-          if (remaining.length === 0) return { ok: false, error: { code: 'NOT_FOUND' } };
-          return purge(v, remaining);
-        },
-        {
-          undoable: false,
-        },
-      );
-    }
+    await runEdit<EditError>(
+      store,
+      action.kind === 'purge' ? 'purge' : 'emptyTrash',
+      (v) => {
+        // 確認後にゴミ箱へ移した項目や、復元された項目は対象外。
+        const ids = action.kind === 'purge' ? [action.item.node.id] : action.ids;
+        const remaining = ids.filter((id) => v.nodes[id]?.deletedAt !== undefined);
+        if (remaining.length === 0) return { ok: false, error: { code: 'NOT_FOUND' } };
+        if (remaining.some((id) => !sameSubtree(action.vault, v, id))) {
+          return { ok: false, error: { code: 'OUTDATED' } };
+        }
+        return purge(v, remaining);
+      },
+      { undoable: false },
+    );
     scheduleFocusFallback(candidates);
   };
 
@@ -145,7 +152,7 @@ export function Trash({ store, onBack }: TrashProps) {
           className={styles.emptyButton}
           disabled={items.length === 0}
           onClick={() =>
-            setPendingAction({ kind: 'empty', ids: items.map((item) => item.node.id) })
+            setPendingAction({ kind: 'empty', vault, ids: items.map((item) => item.node.id) })
           }
         >
           ゴミ箱を空にする
@@ -203,7 +210,7 @@ export function Trash({ store, onBack }: TrashProps) {
                   <button
                     type="button"
                     className={styles.purgeButton}
-                    onClick={() => setPendingAction({ kind: 'purge', item })}
+                    onClick={() => setPendingAction({ kind: 'purge', vault, item })}
                   >
                     完全削除
                   </button>

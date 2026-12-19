@@ -2,7 +2,14 @@
 import { act, cleanup, fireEvent, render, screen, within, waitFor } from '@testing-library/react';
 import { afterEach, test, expect, vi } from 'vitest';
 import { createSmallVault } from '../../fixtures/vaults';
-import { checkInvariants, createFolder, folderDepth, trash } from '../../../src/core/tree';
+import {
+  addEntry,
+  checkInvariants,
+  createFolder,
+  folderDepth,
+  rename,
+  trash,
+} from '../../../src/core/tree';
 import { ROOT_ID, type FolderNode } from '../../../src/core/types';
 import { buildUriList } from '../../../src/core/uriList';
 import { encryptBackup } from '../../../src/crypto/backupCrypto';
@@ -127,6 +134,42 @@ test('置き換えの中止・承認、鍵とゴミ箱、undo', async () => {
   expect(store.browse.getState().edit.undo).toBeNull();
   expect(local.values.vault).toMatchObject({ kdf: before.kdf, wrappedKey: before.wrappedKey });
 });
+test.each(['追加', '改名'])(
+  '置き換え確認後の%sを上書きせず、最新の件数で再確認する',
+  async (change) => {
+    const { store, local } = await setup();
+    click('バックアップから復元');
+    await load();
+    click('置き換え');
+    expect(screen.getByText(/現在のエントリ5件/)).toBeTruthy();
+    click('続ける');
+    await act(async () => {
+      await store.repo.mutate((current) =>
+        change === '改名'
+          ? rename(current, ids.personal, 'renamed')
+          : addEntry(current, ROOT_ID, {
+              name: 'new',
+              otp: { secret: 'JBSWY3DPEHPK3PXP', algorithm: 'SHA1', digits: 6, period: 30 },
+            }),
+      );
+    });
+    const latest = store.getSnapshot().vault;
+    local.set.mockClear();
+    await auth();
+    const prompt = await screen.findByTestId('confirm-dialog-replace');
+    expect(prompt.textContent).toContain('変更');
+    expect(prompt.textContent).toContain(
+      change === '改名' ? '現在のエントリ5件' : '現在のエントリ6件',
+    );
+    expect(store.getSnapshot().vault).toEqual(latest);
+    expect(local.set).not.toHaveBeenCalled();
+    click('続ける');
+    await auth();
+    await screen.findByText('バックアップから復元しました');
+    expect(store.getSnapshot().vault).toEqual(backup);
+  },
+);
+
 test('追加復元で保留中の最終使用時刻を失わない', async () => {
   const { store } = await setup();
   const now = Date.now();

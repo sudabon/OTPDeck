@@ -2,7 +2,14 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { createVaultBlob, verifyVaultPassword } from '../../../src/crypto/vaultCrypto';
-import { createEmptyVault, createFolder, addEntry, trash } from '../../../src/core/tree';
+import {
+  createEmptyVault,
+  createFolder,
+  addEntry,
+  rename,
+  restore,
+  trash,
+} from '../../../src/core/tree';
 import {
   ROOT_ID,
   type FolderNode,
@@ -231,6 +238,62 @@ describe('ゴミ箱・削除・完全削除・元に戻す (8.1–8.5, 9.2)', ()
 
     disconnect();
   });
+
+  test.each([
+    ['完全削除', '追加'],
+    ['ゴミ箱を空にする', '追加'],
+    ['完全削除', '削除日時のみ変更'],
+    ['ゴミ箱を空にする', '配下を改名'],
+  ])(
+    '%s の確認後に同じフォルダが復元・再削除されたら再確認を求める（%s）',
+    async (action, change) => {
+      const { vault, ids } = createSmallVault();
+      const now = Date.now();
+      const initial = unwrap(trash(vault, [ids.serviceA, ids.personal], { now }));
+      const { store, setupUser, local, disconnect } = await createUnlockedHarness(initial);
+      const user = setupUser();
+      render(<Panel store={store} />);
+      await user.click(screen.getByRole('button', { name: 'メニュー' }));
+      await user.click(screen.getByRole('menuitem', { name: 'ゴミ箱' }));
+      const row = screen.getByTestId(`trash-row-${ids.serviceA}`);
+      await user.click(
+        (action === '完全削除' ? within(row) : screen).getByRole('button', { name: action }),
+      );
+      const prompt = screen.getByTestId('password-prompt-dialog');
+      await act(async () => {
+        await store.repo.mutate((current) => {
+          let next = unwrap(restore(current, [ids.serviceA]));
+          if (change === '追加') {
+            next = unwrap(
+              addEntry(next, ids.prod, {
+                name: 'new',
+                otp: {
+                  secret: generateBase32Secret(201),
+                  algorithm: 'SHA1',
+                  digits: 6,
+                  period: 30,
+                },
+              }),
+            );
+          } else if (change === '配下を改名') {
+            next = unwrap(rename(next, ids.prodAdmin, 'changed'));
+          }
+          // 削除日時が一致しても、子孫の変更を検出する。
+          return trash(next, [ids.serviceA], {
+            now: change === '削除日時のみ変更' ? now + 1 : now,
+          });
+        });
+      });
+      const latest = store.getSnapshot().vault;
+      local.set.mockClear();
+      await user.type(within(prompt).getByLabelText('マスターパスワード'), 'password1234');
+      await user.click(within(prompt).getByTestId('password-prompt-submit'));
+      expect((await screen.findByTestId('toast')).textContent).toContain('もう一度確認');
+      expect(store.getSnapshot().vault).toEqual(latest);
+      expect(local.set).not.toHaveBeenCalled();
+      disconnect();
+    },
+  );
 
   test('8.4 PasswordPromptDialog のスピナー・二重確定防止・入力クリアと verifyVaultPassword の実照合', async () => {
     // 1. 実照合（低反復回数）

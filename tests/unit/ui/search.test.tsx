@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { search } from '../../../src/core/search';
+import { addEntry } from '../../../src/core/tree';
+import { ROOT_ID } from '../../../src/core/types';
 import { Browse } from '../../../src/ui/screens/Browse';
-import { createScaleVault, createSmallVault } from '../../fixtures/vaults';
+import { createScaleVault, createSmallVault, generateBase32Secret } from '../../fixtures/vaults';
 import { createUnlockedHarness } from './helpers';
 
 afterEach(() => {
@@ -87,6 +89,32 @@ describe('検索画面とハイライト・性能 (5.1–5.3)', () => {
     fireEvent.change(searchInput, { target: { value: '' } });
     expect(screen.queryByTestId('search-results')).toBeNull();
 
+    disconnect();
+  });
+
+  test('検索開始後に増えた行もコピー後の並び順を維持する', async () => {
+    const { store, setupUser, disconnect } = await createUnlockedHarness();
+    const user = setupUser();
+    render(<Browse store={store} />);
+    await user.type(screen.getByRole('searchbox'), 'fresh');
+    expect(screen.getByText('一致するエントリはありません')).toBeTruthy();
+    await act(async () => {
+      for (const [index, name] of ['freshA', 'freshB'].entries()) {
+        await store.repo.mutate((current) =>
+          addEntry(current, ROOT_ID, {
+            name,
+            otp: { secret: generateBase32Secret(index), algorithm: 'SHA1', digits: 6, period: 30 },
+          }),
+        );
+      }
+    });
+    const names = () => screen.getAllByTestId('entry-name').map((el) => el.textContent);
+    expect(names()).toEqual(['freshA', 'freshB']);
+    await user.click(screen.getByRole('button', { name: 'freshB のコードをコピー' }));
+    await screen.findByTestId('toast');
+    await act(() => store.flushLastUsed());
+    expect(search(store.getSnapshot().vault!, 'fresh')[0]?.entry.name).toBe('freshB');
+    expect(names()).toEqual(['freshA', 'freshB']);
     disconnect();
   });
 

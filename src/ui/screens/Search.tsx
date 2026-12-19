@@ -21,6 +21,7 @@ export interface SearchProps {
   entryMeta: ReadonlyMap<NodeId, EntryMetaIndex>;
   query: string;
   hits: readonly SearchHit[];
+  editMode?: boolean;
   showNextWithin: number;
   clock: ClockStore;
   codeCache: CodeCache;
@@ -38,6 +39,7 @@ export const Search = memo(function Search({
   entryMeta,
   query,
   hits,
+  editMode,
   showNextWithin,
   clock,
   codeCache,
@@ -77,6 +79,8 @@ export const Search = memo(function Search({
             copyLabel: meta?.copyLabel,
             envTag: meta?.envTag,
             showPath: true,
+            editMode,
+            showEditControls: false,
             highlightTokens,
             showNextWithin,
             clock,

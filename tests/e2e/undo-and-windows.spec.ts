@@ -17,6 +17,44 @@ test.describe('元に戻す・他ウィンドウとの整合・交互編集 (9.1
     test.skip(dpr !== 1, 'DPR-independent edit E2E');
   });
 
+  test('完全削除の確認中に別パネルで復元・再削除されたフォルダの中身を保つ', async ({
+    panel,
+    context,
+    extensionId,
+    sw,
+  }) => {
+    await createFolderViaUi(panel, 'Work');
+    const id = await getRowIdByName(panel, 'Work');
+    const other = await openSecondPanelTab(context, extensionId);
+    const moveToTrash = async () => {
+      await other.getByTestId(`row-menu-button-${id}`).click();
+      await other.getByRole('menuitem', { name: '削除' }).click();
+      await other.getByRole('button', { name: 'ゴミ箱に移動' }).click();
+      await expect(other.getByTestId(`folder-row-${id}`)).toHaveCount(0);
+    };
+    await moveToTrash();
+    await panel.getByRole('button', { name: 'メニュー', exact: true }).click();
+    await panel.getByRole('menuitem', { name: 'ゴミ箱' }).click();
+    await panel.getByRole('button', { name: '完全削除' }).click();
+    await other.getByRole('button', { name: 'メニュー', exact: true }).click();
+    await other.getByRole('menuitem', { name: 'ゴミ箱' }).click();
+    await other.getByRole('button', { name: '復元' }).click();
+    await other.getByRole('button', { name: '戻る' }).click();
+    await other.getByRole('button', { name: 'Work を開く' }).click();
+    await addEntryViaUi(other, 'added');
+    await other.getByRole('button', { name: 'ホーム' }).click();
+    await moveToTrash();
+    const rev = await getVaultRev(sw);
+    await panel.getByLabel('マスターパスワード').fill(E2E_PASSWORD);
+    await panel.getByTestId('password-prompt-submit').click();
+    await expect(panel.getByTestId('toast')).toContainText('もう一度確認');
+    expect(await getVaultRev(sw)).toBe(rev);
+    await panel.getByRole('button', { name: '復元' }).click();
+    await panel.getByRole('button', { name: '戻る' }).click();
+    await panel.getByRole('button', { name: 'Work を開く' }).click();
+    await expect(panel.getByTestId('folder-list')).toContainText('added');
+  });
+
   test('9.1 & 9.5 & 9.6 6秒トースト・次の操作で置換・ロック破棄・ストレージ非保存・作成フォルダ内からのUndoで親へ戻る', async ({
     panel,
     sw,

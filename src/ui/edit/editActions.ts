@@ -10,6 +10,7 @@ import {
   OUTDATED_UNDO_MESSAGE,
   UNDO_SUCCESS_MESSAGE,
   editErrorMessage,
+  type EditError,
   type EditKind,
 } from './messages';
 import { sameIgnoringUsage, withLatestUsage } from './undoSnapshot';
@@ -85,18 +86,18 @@ export function withDuplicateMoveSuffix(baseMessage: string, hasDuplicate: boole
   return hasDuplicate ? `${baseMessage}${DUPLICATE_MOVE_SUFFIX}` : baseMessage;
 }
 
-export async function runEdit(
+export async function runEdit<E extends EditError = TreeError>(
   store: EditStoreDeps,
   kind: EditKind,
-  op: (vault: Vault) => Result<Vault, TreeError>,
+  op: (vault: Vault) => Result<Vault, E>,
   options: RunEditOptions = {},
-): Promise<Result<Vault, TreeError> | null> {
+): Promise<Result<Vault, E> | null> {
   const undoable = options.undoable ?? true;
   let beforeVault: Vault | null = null;
 
-  let result: Result<Vault, TreeError>;
+  let result: Result<Vault, E>;
   try {
-    result = await store.repo.mutate<TreeError>((currentVault) => {
+    result = await store.repo.mutate<E>((currentVault) => {
       const next = op(currentVault);
       if (next.ok) {
         beforeVault = currentVault;

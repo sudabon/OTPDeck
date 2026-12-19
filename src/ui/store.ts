@@ -466,6 +466,13 @@ export function createBrowseStore() {
           : state.recentSnapshot.filter(
               (id) => isOnTree(vault, id) && vault.nodes[id]?.kind === 'entry',
             );
+        // 検索開始後に一致した行も、初めて表示した順に末尾へ固定する。
+        let searchOrder = state.searchOrder;
+        if (state.searchQuery.trim()) {
+          const ids = new Set(searchOrder);
+          for (const hit of search(vault, state.searchQuery)) ids.add(hit.entry.id);
+          if (ids.size !== searchOrder.length) searchOrder = [...ids];
+        }
 
         let nextEdit = state.edit;
         if (folderChanged) {
@@ -518,6 +525,7 @@ export function createBrowseStore() {
           currentFolderId: resolved,
           folderTrail: nextTrail,
           recentSnapshot: nextRecent,
+          searchOrder,
           edit: nextEdit,
         };
       });

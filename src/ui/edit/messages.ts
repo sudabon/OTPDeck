@@ -68,6 +68,12 @@ export function treeErrorMessage(code: TreeErrorCode | 'OUTDATED', kind?: EditKi
 }
 
 export function editErrorMessage(error: EditError, kind?: EditKind): string {
+  if (error.code === 'OUTDATED' && kind === 'rename') {
+    return '他のウィンドウで名前が変更されたため、保存を中止しました。新しい名前を確認してください';
+  }
+  if (error.code === 'OUTDATED' && (kind === 'purge' || kind === 'emptyTrash')) {
+    return 'ゴミ箱の内容が変更されたため、削除を中止しました。対象をもう一度確認してください';
+  }
   return treeErrorMessage(error.code, kind);
 }
 

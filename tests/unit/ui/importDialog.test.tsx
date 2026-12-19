@@ -2,7 +2,13 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { totp } from '../../../src/core/totp';
-import { createEmptyVault, createFolder, trash } from '../../../src/core/tree';
+import {
+  addEntry,
+  countEntries,
+  createEmptyVault,
+  createFolder,
+  trash,
+} from '../../../src/core/tree';
 import {
   ROOT_ID,
   type EntryNode,
@@ -339,6 +345,39 @@ describe('ImportDialog (9.1–9.7)', () => {
 
     disconnect();
   });
+
+  test.each(['入力中', '保存待ち'])(
+    '%s に他のパネルで登録された重複は入力を残して確認する',
+    async (timing) => {
+      const { store, setupUser, disconnect } = await createUnlockedHarness();
+      const user = setupUser();
+      store.browse.getState().startImport(request);
+      render(<Panel store={store} />);
+      const role = screen.getByLabelText('ロール');
+      await user.clear(role);
+      await user.type(role, 'edited');
+      const save = screen.getByRole('button', { name: '保存' });
+      expect(save).toHaveProperty('disabled', false);
+      await act(async () => {
+        const first = store.repo.mutate((v) =>
+          addEntry(v, ROOT_ID, { name: 'other', otp: request.otp }),
+        );
+        // 先行する保存の反映前に確定すると、ロック内で初めて重複が分かる。
+        if (timing === '保存待ち') fireEvent.click(save);
+        await first;
+      });
+      expect((await screen.findByTestId('duplicate-warning')).textContent).toContain('『other』');
+      expect(save).toHaveProperty('disabled', true);
+      expect(screen.getByLabelText('ロール')).toHaveProperty('value', 'edited');
+      expect(countEntries(store.getSnapshot().vault!, ROOT_ID)).toBe(1);
+      await user.click(screen.getByRole('button', { name: '両方残す' }));
+      await user.click(save);
+      await waitFor(() => expect(store.browse.getState().pendingImport).toBeNull());
+      expect(countEntries(store.getSnapshot().vault!, ROOT_ID)).toBe(2);
+      expect(screen.getByText('edited')).toBeTruthy();
+      disconnect();
+    },
+  );
 
   test('9.5 重複警告: 「両方残す」「既存を開く」「キャンセル」の3択', async () => {
     const { vault, ids } = createSmallVault();

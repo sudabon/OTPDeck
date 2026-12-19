@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
+import { updateEntry } from '../../../src/core/tree';
 import { Panel } from '../../../src/ui/screens/Panel';
 import { createSmallVault } from '../../fixtures/vaults';
 import { createUnlockedHarness } from './helpers';
@@ -12,6 +13,35 @@ afterEach(() => {
 });
 
 describe('編集モードと行メニュー (3.1–3.3)', () => {
+  test.each(['recent-list', 'search-results'])(
+    '編集モードの %s では行をクリックしてもコピーしない',
+    async (list) => {
+      const { vault, ids } = createSmallVault();
+      const recent = updateEntry(vault, ids.prodAdmin, { lastUsedAt: 1000 });
+      if (!recent.ok) throw new Error(recent.error.code);
+      const { store, setupUser, clipboardWrite, disconnect } = await createUnlockedHarness(
+        recent.value,
+      );
+      const user = setupUser();
+      render(<Panel store={store} />);
+      const edit = screen.getByRole('button', { name: '編集モード' });
+      await user.click(edit);
+      if (list === 'search-results') await user.type(screen.getByRole('searchbox'), 'admin');
+      const rows = within(screen.getByTestId(list));
+      expect(rows.queryByRole('checkbox')).toBeNull();
+      expect(rows.queryByTestId(/^drag-handle-/)).toBeNull();
+      const row = rows.getByRole('button', { name: 'サービスA prod admin のコードをコピー' });
+      await user.click(row);
+      expect(clipboardWrite).not.toHaveBeenCalled();
+      expect(screen.queryByTestId('toast')).toBeNull();
+      await user.click(edit);
+      await user.click(row);
+      await screen.findByTestId('toast');
+      expect(clipboardWrite).toHaveBeenCalledTimes(1);
+      disconnect();
+    },
+  );
+
   test('3.1 FolderRow / EntryRow に button の入れ子が存在しない（通常モード・編集モード）', async () => {
     const { vault } = createSmallVault();
     const { store, setupUser, disconnect } = await createUnlockedHarness(vault);
