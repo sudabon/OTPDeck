@@ -49,7 +49,7 @@ export function trackActivity(
   return () => {
     clearTimeout(timer);
     timer = undefined;
-    for (const event of events) target.removeEventListener(event, activity, true);
+    for (const event of events) target.removeEventListener(event, activity, { capture: true });
     target.removeEventListener('pagehide', flush);
     doc?.removeEventListener('visibilitychange', onVisibilityChange);
   };
