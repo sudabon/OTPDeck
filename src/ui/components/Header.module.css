@@ -1,0 +1,143 @@
+.header {
+  flex-shrink: 0;
+  background: var(--surface-elevated);
+  border-bottom: 1px solid var(--border);
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.iconButton {
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.iconButton:hover:not(:disabled):not([aria-disabled='true']) {
+  background: var(--surface-hover);
+}
+
+.iconButtonActive {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.iconButtonActive:hover:not(:disabled):not([aria-disabled='true']) {
+  background: var(--accent-soft);
+}
+
+.iconButton:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.iconButton:disabled,
+.iconButton[aria-disabled='true'] {
+  color: var(--subtle);
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.searchInput {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--field);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+
+.searchInput::placeholder {
+  color: var(--subtle);
+}
+
+.searchInput:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  border-color: var(--accent);
+}
+
+.actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.menuAnchor {
+  position: relative;
+  display: inline-flex;
+}
+
+.popover {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  min-width: 150px;
+  padding: 4px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-popover);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 30;
+}
+
+.popoverItem {
+  width: 100%;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  padding: 8px 10px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.popoverItem:hover:not([aria-disabled='true']) {
+  background: var(--surface-hover);
+}
+
+.popoverItemDisabled {
+  color: var(--subtle);
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.popoverReason {
+  font-size: 11px;
+  color: var(--subtle);
+}
+
+.popoverItem:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}

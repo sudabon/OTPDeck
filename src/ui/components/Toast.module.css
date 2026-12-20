@@ -1,0 +1,93 @@
+.region {
+  position: fixed;
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
+  z-index: 40;
+  pointer-events: none;
+  display: flex;
+  justify-content: center;
+}
+
+.toast {
+  pointer-events: auto;
+  width: 100%;
+  max-width: 560px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  box-shadow: var(--shadow-toast);
+  background: var(--toast-bg);
+  color: var(--toast-text);
+  border-left: 4px solid transparent;
+}
+
+.message {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.toneProd {
+  background: var(--env-prod-bg);
+  color: var(--env-prod-text);
+  border: 1px solid var(--env-prod);
+  border-left-width: 4px;
+}
+
+.toneStg {
+  background: var(--env-stg-bg);
+  color: var(--env-stg-text);
+  border: 1px solid var(--env-stg);
+  border-left-width: 4px;
+}
+
+.toneDev {
+  background: var(--env-dev-bg);
+  color: var(--env-dev-text);
+  border: 1px solid var(--env-dev);
+  border-left-width: 4px;
+}
+
+.toneOther {
+  background: var(--env-other-bg);
+  color: var(--env-other-text);
+  border: 1px solid var(--env-other);
+  border-left-width: 4px;
+}
+
+.toneError {
+  background: var(--env-prod-bg);
+  color: var(--error);
+  border: 1px solid var(--error);
+  border-left-width: 4px;
+}
+
+.actionButton {
+  flex-shrink: 0;
+  border: 1px solid currentColor;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.actionButton:hover {
+  opacity: 0.85;
+}
+
+.actionButton:focus-visible {
+  outline-color: currentColor;
+}
