@@ -7,7 +7,8 @@ import {
   WrongPasswordError,
 } from '../../src/crypto/vaultCrypto';
 import { logger } from '../../src/logging/logger';
-import { createPanelStore } from '../../src/ui/store';
+import { InvalidVaultMutationError } from '../../src/storage/vaultRepo';
+import { createPanelStore, errorMessage } from '../../src/ui/store';
 import { fakeLock, fakeStorage } from './fakeStorage';
 
 const password = 'test password';
@@ -78,6 +79,7 @@ test('初期化、競合時の案内、既存セッションでの起動、ロ�
   await c.setup('other password');
   expect(c.getSnapshot().notice).toContain('既に');
   expect(c.getSnapshot().status).toBe('unlocked');
+  expect(c.browse.getState().toast?.message).toContain('既に');
   await a.lockNow();
   expect(notify).toHaveBeenCalledWith({ type: 'VAULT_LOCKED' });
   expect(Object.keys(session.values)).toEqual([]);
@@ -301,8 +303,12 @@ test('鍵を削除できなくても手動ロックで復号済みデータを�
   await expect(a.lockNow()).rejects.toBe(error);
   expect(session.values.dek).toBeDefined();
   expect(a.getSnapshot().notice).toContain('鍵が残っている可能性');
+  expect(b.getSnapshot().notice).toContain('鍵が残っている可能性');
   expect(a.getSnapshot().importWarning).toContain('取り込みを破棄');
-  expect(notify).toHaveBeenCalledExactlyOnceWith({ type: 'VAULT_LOCKED' });
+  expect(notify).toHaveBeenCalledExactlyOnceWith({
+    type: 'VAULT_LOCKED',
+    sessionCleared: false,
+  });
   for (const store of [a, b])
     expect(store.getSnapshot()).toMatchObject({
       status: 'locked',
@@ -621,4 +627,11 @@ test('容量超過エラーでは再試行を促さず整理を案内する', as
   } finally {
     log.mockRestore();
   }
+});
+
+test('変更内容の検証エラーではボールト破損や復元を案内しない', () => {
+  const msg = errorMessage(new InvalidVaultMutationError('Invalid vault mutation'));
+  expect(msg).toContain('変更内容の検証に失敗');
+  expect(msg).not.toContain('破損');
+  expect(msg).not.toContain('バックアップ');
 });

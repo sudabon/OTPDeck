@@ -98,7 +98,7 @@ test('形式検証', async () => {
   ])
     expect(await read({ ...a, ...patch })).toEqual(fail);
 });
-test('復元時は形式と版が一致するヘッダーの破損を復号失敗として扱う', async () => {
+test('復元時は形式と版が一致するヘッダーの破損をファイル破損として扱う', async () => {
   const a = await seal();
   for (const patch of [
     { exportedAt: null },
@@ -109,12 +109,13 @@ test('復元時は形式と版が一致するヘッダーの破損を復号失�
     { kdf: { ...a.kdf, salt: '' } },
     { data: { ...a.data, iv: '!' } },
     { data: { ...a.data, iv: '' } },
+    { data: { ...a.data, ct: '!' } },
     { data: { ...a.data, ct: null } },
   ]) {
     const text = JSON.stringify({ ...a, ...patch });
     expect(await readBackupForRestore(text, 'password')).toEqual({
       ok: false,
-      error: 'DECRYPT_FAILED',
+      error: 'CORRUPTED_BACKUP',
     });
   }
 });

@@ -94,7 +94,7 @@ test('復号失敗、形式、内容エラーでは書き込まない', async ()
   const damaged = await encryptBackup(backup, password, { iterations: 1000 });
   damaged.data.iv = '';
   await load(backup, password, JSON.stringify(damaged));
-  expect(screen.getByText('パスワードが違うか、ファイルが壊れています')).toBeTruthy();
+  expect(screen.getByText('バックアップファイルが壊れています')).toBeTruthy();
   await load(backup, password, '{"format":"totp-tree-backup","version":2}');
   expect(screen.getByText(/このバックアップのバージョンには対応していません/)).toBeTruthy();
   await load({ ...backup, nodes: {} });

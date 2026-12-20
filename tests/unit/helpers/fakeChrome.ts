@@ -46,6 +46,9 @@ export function fakeQrChrome() {
       >(async () => [{ documentId: 'doc-1', frameId: 0, result: undefined }]),
     },
     permissions: { contains: vi.fn(async () => false) },
-    sidePanel: { open: vi.fn(async () => undefined), setPanelBehavior: vi.fn() },
+    sidePanel: {
+      open: vi.fn(async () => undefined),
+      setPanelBehavior: vi.fn(async () => undefined),
+    },
   };
 }

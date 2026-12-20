@@ -216,6 +216,16 @@ export function createQrCaptureWorker({
     });
   }
 
+  async function isTargetTabActive(tabId: number, windowId: number) {
+    try {
+      const [activeTab] = await chrome.tabs.query({ active: true, windowId });
+      return activeTab?.id === tabId;
+    } catch (error) {
+      logger.error(error);
+      return false;
+    }
+  }
+
   async function onRegionSelected(
     msg: Extract<Msg, { type: 'QR_REGION_SELECTED' }>,
     sender: chrome.runtime.MessageSender,
@@ -246,11 +256,21 @@ export function createQrCaptureWorker({
         await fail(base, 'capture_error');
         return;
       }
+      // 待ち時間の間にタブが切り替わっていたら撮影しない。
+      if (!(await isTargetTabActive(tab.id, current.windowId))) {
+        await fail(base, 'capture_error');
+        return;
+      }
       let imageDataUrl: string;
       try {
-        imageDataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
+        imageDataUrl = await chrome.tabs.captureVisibleTab(current.windowId, { format: 'png' });
       } catch (error) {
         logger.error(error);
+        await fail(base, 'capture_error');
+        return;
+      }
+      // 撮影中に別タブへ切り替わっていたら、元の送信元の出所を付けずに失敗扱いにする。
+      if (!(await isTargetTabActive(tab.id, current.windowId))) {
         await fail(base, 'capture_error');
         return;
       }

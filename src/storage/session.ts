@@ -33,12 +33,20 @@ export function saveSession(
 }
 
 async function clearSession(session: StorageArea, notify: typeof broadcast) {
+  let sessionCleared = false;
   try {
     await session.remove(['dek', 'lastActivityAt']);
+    sessionCleared = true;
+  } catch (error) {
+    // 削除に失敗しても、次回起動時の自動復元を防ぐため最終操作時刻の無効化を試みる。
+    await session.set({ lastActivityAt: null }).catch(logger.error);
+    throw error;
   } finally {
     // 削除に失敗して onChanged が届かない場合も、各画面の復号済みデータを破棄させる。
     try {
-      await notify({ type: 'VAULT_LOCKED' });
+      await notify(
+        sessionCleared ? { type: 'VAULT_LOCKED' } : { type: 'VAULT_LOCKED', sessionCleared: false },
+      );
     } catch (error) {
       logger.error(error);
     }

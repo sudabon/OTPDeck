@@ -11,6 +11,7 @@ type Backup = Pick<VaultBlob, 'kdf' | 'data'> & {
   exportedAt: number;
 };
 type Failure = 'NOT_BACKUP' | 'DECRYPT_FAILED' | 'INVALID_CONTENT' | 'UNEXPECTED_ERROR';
+type RestoreFailure = Failure | 'UNSUPPORTED_VERSION' | 'CORRUPTED_BACKUP';
 const encoder = new TextEncoder();
 const additionalData = encoder.encode('totp-tree:v1:backup');
 
@@ -75,13 +76,16 @@ export async function decryptBackup(
   password: string,
 ): Promise<Result<Vault, Failure>> {
   const result = await readBackup(text, password, false);
-  // 互換 API として UNSUPPORTED_VERSION は従来の NOT_BACKUP にまとめて返す。
-  if (!result.ok && result.error === 'UNSUPPORTED_VERSION')
+  // 簡易 API ではバージョン超過やヘッダー破損を NOT_BACKUP にまとめて返す。
+  if (!result.ok && (result.error === 'UNSUPPORTED_VERSION' || result.error === 'CORRUPTED_BACKUP'))
     return { ok: false, error: 'NOT_BACKUP' };
-  return result;
+  return result as Result<Vault, Failure>;
 }
 
-export function readBackupForRestore(text: string, password: string) {
+export function readBackupForRestore(
+  text: string,
+  password: string,
+): Promise<Result<Vault, RestoreFailure>> {
   return readBackup(text, password, true);
 }
 
@@ -89,7 +93,7 @@ async function readBackup(
   text: string,
   password: string,
   forRestore: boolean,
-): Promise<Result<Vault, Failure> | { ok: false; error: 'UNSUPPORTED_VERSION' }> {
+): Promise<Result<Vault, RestoreFailure>> {
   let raw: unknown;
   try {
     raw = JSON.parse(text);
@@ -106,8 +110,8 @@ async function readBackup(
   }
   if (raw.version !== 1) return { ok: false, error: 'NOT_BACKUP' };
 
-  // 復元画面では識別子と版が一致すれば、ヘッダーの不備もファイルの破損として案内する。
-  const headerFailure: Failure = forRestore ? 'DECRYPT_FAILED' : 'NOT_BACKUP';
+  // 復元画面では識別子と版が一致すれば、ヘッダーの不備をパスワード誤りと区別して案内する。
+  const headerFailure: RestoreFailure = forRestore ? 'CORRUPTED_BACKUP' : 'NOT_BACKUP';
   const { kdf, data } = raw;
   if (
     typeof raw.exportedAt !== 'number' ||
@@ -141,7 +145,7 @@ async function readBackup(
   if (!salt || !iv || salt.length !== 16 || iv.length !== 12) {
     return { ok: false, error: headerFailure };
   }
-  if (!ct) return { ok: false, error: 'DECRYPT_FAILED' };
+  if (!ct) return { ok: false, error: forRestore ? 'CORRUPTED_BACKUP' : 'DECRYPT_FAILED' };
 
   let key: CryptoKey;
   try {

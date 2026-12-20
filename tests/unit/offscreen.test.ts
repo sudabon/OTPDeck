@@ -10,9 +10,10 @@ afterEach(() => {
   window.location.hash = '';
 });
 
-test('offscreen の execCommand("copy") が失敗したら警告ログを出す', async () => {
+test('offscreen の execCommand("copy") が失敗したら警告ログを出し文書を閉じる', async () => {
   vi.useFakeTimers();
   window.location.hash = '#s=5';
+  const close = vi.spyOn(window, 'close').mockImplementation(() => {});
   const execCommand = vi.fn(() => false);
   Object.defineProperty(document, 'execCommand', {
     configurable: true,
@@ -23,16 +24,18 @@ test('offscreen の execCommand("copy") が失敗したら警告ログを出す'
   vi.stubGlobal('chrome', { runtime: { sendMessage } });
 
   await import('../../entrypoints/offscreen/main');
-  vi.advanceTimersByTime(5000);
+  await vi.advanceTimersByTimeAsync(5000);
 
   expect(execCommand).toHaveBeenCalledWith('copy');
   expect(warn).toHaveBeenCalledWith('クリップボードの消去に失敗しました');
   expect(sendMessage).toHaveBeenCalledWith({ type: 'CLIPBOARD_CLEAR_FAILED' });
+  expect(close).toHaveBeenCalledOnce();
 });
 
-test('空のテキストを書き込めたら消去失敗を通知しない', async () => {
+test('空のテキストを書き込めたら消去失敗を通知せず文書を閉じる', async () => {
   vi.useFakeTimers();
   window.location.hash = '#s=5';
+  const close = vi.spyOn(window, 'close').mockImplementation(() => {});
   const setData = vi.fn();
   const event = new Event('copy', { cancelable: true });
   Object.defineProperty(event, 'clipboardData', { value: { setData } });
@@ -46,8 +49,9 @@ test('空のテキストを書き込めたら消去失敗を通知しない', as
   const sendMessage = vi.fn();
   vi.stubGlobal('chrome', { runtime: { sendMessage } });
   await import('../../entrypoints/offscreen/main');
-  vi.advanceTimersByTime(5000);
+  await vi.advanceTimersByTimeAsync(5000);
   expect(event.defaultPrevented).toBe(true);
   expect(setData).toHaveBeenCalledWith('text/plain', '');
   expect(sendMessage).not.toHaveBeenCalled();
+  expect(close).toHaveBeenCalledOnce();
 });

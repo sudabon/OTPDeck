@@ -35,7 +35,7 @@ export type Msg =
       windowId: number;
     }
   | { type: 'QR_CAPTURE_FAILED'; reason: QrCaptureFailure; windowId: number }
-  | { type: 'VAULT_LOCKED' }
+  | { type: 'VAULT_LOCKED'; sessionCleared?: boolean }
   | { type: 'CLIPBOARD_CLEAR_FAILED' }
   | { type: 'ACTIVITY' }
   | { type: 'GET_PRINT_JOB'; jobId: string };
@@ -55,6 +55,7 @@ export function isMsg(raw: unknown): raw is Msg {
   const type = raw.type as Msg['type'];
   switch (type) {
     case 'VAULT_LOCKED':
+      return raw.sessionCleared === undefined || typeof raw.sessionCleared === 'boolean';
     case 'CLIPBOARD_CLEAR_FAILED':
     case 'ACTIVITY':
       return true;

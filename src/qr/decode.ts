@@ -3,6 +3,7 @@ import jsQR, { type QRCode as JsQrCode } from 'jsqr';
 // 利用可能な環境では jsQR の前に BarcodeDetector を試す。
 export const USE_NATIVE_BARCODE_DETECTOR = true;
 export const MAX_UPSCALE_LONG_EDGE = 2048;
+export const MAX_DECODE_LONG_EDGE = 2400;
 const MAX_JSQR_SCANS = 4;
 const OTPAUTH_PREFIX_RE = /^otpauth:\/\//i;
 
@@ -299,13 +300,17 @@ export async function loadImageDataFromBlob(blob: Blob): Promise<ImageData> {
     if (width <= 0 || height <= 0) {
       throw new ImageLoadError('Image has invalid dimensions');
     }
-    const canvas = new OffscreenCanvas(width, height);
+    const longEdge = Math.max(width, height);
+    const scale = longEdge > MAX_DECODE_LONG_EDGE ? MAX_DECODE_LONG_EDGE / longEdge : 1;
+    const targetWidth = scale < 1 ? Math.max(1, Math.round(width * scale)) : width;
+    const targetHeight = scale < 1 ? Math.max(1, Math.round(height * scale)) : height;
+    const canvas = new OffscreenCanvas(targetWidth, targetHeight);
     const ctx = canvas.getContext('2d');
     if (!ctx) {
       throw new ImageLoadError('2D context unavailable');
     }
-    ctx.drawImage(bitmap, 0, 0);
-    return ctx.getImageData(0, 0, width, height);
+    ctx.drawImage(bitmap, 0, 0, targetWidth, targetHeight);
+    return ctx.getImageData(0, 0, targetWidth, targetHeight);
   } finally {
     bitmap.close();
   }

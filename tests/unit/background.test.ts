@@ -1,6 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import background from '../../entrypoints/background';
 import { logger } from '../../src/logging/logger';
+import { resumeSession } from '../../src/storage/session';
 import { fakeLock, fakeStorage } from './fakeStorage';
 import { fakeQrChrome } from './helpers/fakeChrome';
 
@@ -98,7 +99,11 @@ test('自動ロックで鍵の削除に失敗してもパネルに通知し、�
   const log = vi.spyOn(logger, 'error').mockImplementation(() => {});
   try {
     await alarm({ name: 'autolock' });
-    expect(sendMessage).toHaveBeenCalledExactlyOnceWith({ type: 'VAULT_LOCKED' });
+    expect(sendMessage).toHaveBeenCalledExactlyOnceWith({
+      type: 'VAULT_LOCKED',
+      sessionCleared: false,
+    });
+    expect(session.values.lastActivityAt).toBeNull();
     expect(log).toHaveBeenCalledWith(error);
   } finally {
     log.mockRestore();
@@ -341,6 +346,92 @@ test('自動ロック判定で getBytesInUse が失敗しても安全側に倒�
     expect(errorSpy).toHaveBeenCalledWith(err);
     expect(session.remove).toHaveBeenCalledWith(['dek', 'lastActivityAt']);
     expect(sendMessage).toHaveBeenCalledExactlyOnceWith({ type: 'VAULT_LOCKED' });
+  } finally {
+    errorSpy.mockRestore();
+  }
+});
+
+test('画面ロック時のセッション削除に失敗しても次回復元させず、再試行で削除する', async () => {
+  vi.useFakeTimers();
+  const errorSpy = vi.spyOn(logger, 'error').mockImplementation(() => {});
+  try {
+    const { local, session, idle, sendMessage } = startWorker();
+    await local.set({ settings: { lockOnScreenLock: true, autoLockMinutes: 15 } });
+    session.values.dek = Buffer.from(new Uint8Array(32)).toString('base64');
+    session.values.lastActivityAt = Date.now();
+    const err = new Error('session remove failed');
+    session.remove.mockRejectedValueOnce(err);
+
+    await idle('locked');
+
+    expect(sendMessage).toHaveBeenCalledExactlyOnceWith({
+      type: 'VAULT_LOCKED',
+      sessionCleared: false,
+    });
+    expect(errorSpy).toHaveBeenCalledWith(err);
+    expect(session.values.lastActivityAt).toBeNull();
+
+    // 再開を試みてもロック状態のまま復元しない（DEK も削除される）
+    const resumed = await resumeSession(
+      session,
+      local,
+      fakeLock(),
+      vi.fn(async () => {}),
+    );
+    expect(resumed).toBeNull();
+    expect(session.values.dek).toBeUndefined();
+
+    // session.set まで失敗しても、タイマー再試行で古いセッションを削除する
+    session.values.dek = Buffer.from(new Uint8Array(32)).toString('base64');
+    session.values.lastActivityAt = Date.now();
+    session.remove.mockRejectedValueOnce(err);
+    session.set.mockRejectedValueOnce(err);
+    await idle('locked');
+    expect(session.values.dek).toBeDefined();
+
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(session.values.dek).toBeUndefined();
+    expect(session.values.lastActivityAt).toBeUndefined();
+  } finally {
+    errorSpy.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
+test('画面ロックの削除失敗後に手動で再解除されたセッションは再試行で誤ロックしない', async () => {
+  vi.useFakeTimers();
+  const errorSpy = vi.spyOn(logger, 'error').mockImplementation(() => {});
+  try {
+    const { local, session, idle } = startWorker();
+    await local.set({ settings: { lockOnScreenLock: true, autoLockMinutes: 15 } });
+    session.values.dek = Buffer.from(new Uint8Array(32)).toString('base64');
+    session.values.lastActivityAt = Date.now();
+    const err = new Error('session remove failed');
+    session.remove.mockRejectedValueOnce(err);
+    session.set.mockRejectedValueOnce(err);
+
+    await idle('locked');
+    await vi.advanceTimersByTimeAsync(1000);
+    session.values.lastActivityAt = Date.now();
+    session.remove.mockClear();
+
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(session.remove).not.toHaveBeenCalled();
+    expect(session.values.dek).toBeDefined();
+  } finally {
+    errorSpy.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
+test('sidePanel API の拒否を捕捉してログに記録する', async () => {
+  const errorSpy = vi.spyOn(logger, 'error').mockImplementation(() => {});
+  try {
+    const { qr } = startWorker();
+    const openErr = new Error('open failed');
+    qr.sidePanel.open.mockRejectedValueOnce(openErr);
+    qr.commands.onCommand.fire('open-panel', tab);
+    await vi.waitFor(() => expect(errorSpy).toHaveBeenCalledWith(openErr));
   } finally {
     errorSpy.mockRestore();
   }

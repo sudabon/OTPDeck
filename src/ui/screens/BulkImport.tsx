@@ -10,8 +10,13 @@ import {
 import { countEntries } from '../../core/tree';
 import { ROOT_ID, type Vault } from '../../core/types';
 import { logger } from '../../logging/logger';
-import { importErrorMessage, STEAM_BLIZZARD_NOTICE } from '../importMessages';
-import type { PanelStore } from '../store';
+import { treeErrorMessage } from '../edit/messages';
+import {
+  DISCARDED_IMPORT_MESSAGE,
+  importErrorMessage,
+  STEAM_BLIZZARD_NOTICE,
+} from '../importMessages';
+import { errorMessage as storeErrorMessage, type PanelStore } from '../store';
 import styles from './BulkImport.module.css';
 
 export const BULK_IMPORT_OVERLAY_ID = 'bulk-import';
@@ -134,14 +139,25 @@ export function BulkImport({ store, vault, onClose }: BulkImportProps) {
         }
         return next;
       });
+      if (!res.ok) {
+        logger.error(`Bulk import save failed: ${res.error.code}`);
+      }
       if (
         !activeRef.current ||
         store.getSnapshot().status !== 'unlocked' ||
         store.browse.getState().bulkImportResult !== result
-      )
+      ) {
+        if (res.ok) {
+          // 保存自体は成功しているため、ロックと重なった場合の「破棄した」警告を取り下げる。
+          const snap = store.getSnapshot();
+          if (snap.status !== 'unlocked' && snap.importWarning === DISCARDED_IMPORT_MESSAGE) {
+            store.dismissImportWarning();
+          }
+        }
         return;
+      }
       if (!res.ok) {
-        setErrorMessage('取り込みに失敗しました。もう一度お試しください');
+        setErrorMessage(treeErrorMessage(res.error.code));
         return;
       }
 
@@ -155,7 +171,7 @@ export function BulkImport({ store, vault, onClose }: BulkImportProps) {
     } catch (error) {
       logger.error(error);
       if (activeRef.current && store.getSnapshot().status === 'unlocked') {
-        setErrorMessage('取り込みに失敗しました。もう一度お試しください');
+        setErrorMessage(storeErrorMessage(error, '取り込みに失敗しました。もう一度お試しください'));
       }
     } finally {
       submitting.current = false;

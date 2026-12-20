@@ -28,6 +28,7 @@ export type ManualInputResult =
 
 const OTPAUTH_PREFIX_RE = /^otpauth:\/\//i;
 const OTPAUTH_TYPE_RE = /^otpauth:\/\/([^/?#]+)(?:[/?#]|$)/i;
+const URI_SCHEME_RE = /^[a-z][a-z0-9+.-]*:\/\//i;
 
 function mapParseErrorCode(code: ParseErrorCode): ImportErrorCode {
   switch (code) {
@@ -101,6 +102,10 @@ export function classifyManualInput(raw: string): ManualInputResult {
       return { kind: 'error', reasonCode: parsed.error.code };
     }
     return { kind: 'uri', parsed: parsed.value };
+  }
+
+  if (lines.some((line) => URI_SCHEME_RE.test(line))) {
+    return { kind: 'error', reasonCode: 'NOT_OTPAUTH' };
   }
 
   const prenormalized = prenormalizeBase32Input(raw);

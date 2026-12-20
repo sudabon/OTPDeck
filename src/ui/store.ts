@@ -51,6 +51,7 @@ import {
 import {
   AlreadyExistsError,
   createVaultRepo,
+  InvalidVaultMutationError,
   LockedError,
   VAULT_LOCK,
   type RepoOptions,
@@ -193,7 +194,7 @@ export interface BrowseState {
   clearSelection: () => void;
   startRenaming: (id: NodeId) => void;
   stopRenaming: () => void;
-  startCreatingFolder: () => void;
+  startCreatingFolder: (vault?: Vault | null) => void;
   stopCreatingFolder: () => void;
   setUndo: (undo: UndoSnapshot | null) => void;
   clearUndo: () => void;
@@ -776,14 +777,24 @@ export function createBrowseStore() {
       });
     },
 
-    startCreatingFolder() {
-      set((state) => ({
-        edit: {
-          ...state.edit,
-          creatingFolder: true,
-          renaming: null,
-        },
-      }));
+    startCreatingFolder(vault) {
+      set((state) => {
+        const wasSearching = normalizeSearchQuery(state.searchQuery).length > 0;
+        const shouldRefreshRecent =
+          wasSearching && state.currentFolderId === ROOT_ID && Boolean(vault);
+        return {
+          searchQuery: '',
+          searchOrder: [],
+          recentSnapshot: shouldRefreshRecent
+            ? computeRecentIds(vault, state.pendingLastUsed)
+            : state.recentSnapshot,
+          edit: {
+            ...state.edit,
+            creatingFolder: true,
+            renaming: null,
+          },
+        };
+      });
     },
 
     stopCreatingFolder() {
@@ -892,6 +903,8 @@ export function errorMessage(
         return 'ボールトの内容を検証できませんでした。拡張機能のバージョンを確認してください。';
     }
   }
+  if (error instanceof InvalidVaultMutationError)
+    return '変更内容の検証に失敗したため保存を中止しました。ボールトのデータは保持されています。';
   if (error instanceof CorruptedVaultError)
     return 'ボールトが破損しています。別の Chrome プロファイルでバックアップを復元してください。';
   if (isQuotaExceededError(error))
@@ -1015,6 +1028,7 @@ export function createPanelStore({
     browse.getState().refreshRecentSnapshot(vault);
     codeCache.syncWithVault(vault);
     publish({ ...state, status: 'unlocked', vault, rev, dek, notice });
+    if (notice) browse.getState().showToast({ message: notice });
     for (const hook of unlockedHooks) {
       try {
         hook();
@@ -1283,7 +1297,19 @@ export function createPanelStore({
     if (!isOwnSender(sender) || !isMsg(msg)) return;
     switch (msg.type) {
       case 'VAULT_LOCKED':
-        if (isFromExtensionPage(sender)) lockLocal();
+        if (isFromExtensionPage(sender)) {
+          lockLocal();
+          if (
+            msg.sessionCleared === false &&
+            (state.status === 'locked' || state.status === 'unsupported') &&
+            !state.notice?.includes(SESSION_KEY_REMAINING_WARNING)
+          ) {
+            const notice = state.notice
+              ? `${SESSION_KEY_REMAINING_WARNING}${state.notice}`
+              : SESSION_KEY_REMAINING_WARNING;
+            publish({ ...state, notice });
+          }
+        }
         return;
       case 'CLIPBOARD_CLEAR_FAILED':
         if (isFromOffscreen(sender)) syncClipboardWarning(true);

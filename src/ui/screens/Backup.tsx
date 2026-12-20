@@ -17,6 +17,7 @@ const errors = {
   NOT_BACKUP: 'TOTP Tree のバックアップファイルではありません',
   UNSUPPORTED_VERSION:
     'このバックアップのバージョンには対応していません。拡張機能の更新を確認してください。',
+  CORRUPTED_BACKUP: 'バックアップファイルが壊れています',
   DECRYPT_FAILED: 'パスワードが違うか、ファイルが壊れています',
   INVALID_CONTENT: 'バックアップの内容を読み込めませんでした',
   UNEXPECTED_ERROR:

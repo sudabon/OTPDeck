@@ -5,6 +5,8 @@ import {
   decodeQrFromBlob,
   ImageLoadError,
   isNativeBarcodeDetectorSupported,
+  loadImageDataFromBlob,
+  MAX_DECODE_LONG_EDGE,
   MAX_UPSCALE_LONG_EDGE,
   resetNativeDetectorCache,
   upscale2xNearest,
@@ -195,5 +197,58 @@ describe('decodeQr (4.2 - 4.4)', () => {
     await expect(decodeQrFromBlob(blob, { nativeDetector: null })).rejects.toBeInstanceOf(
       ImageLoadError,
     );
+  });
+
+  test('長辺が上限を超える画像は縦横比を保って縮小してから読み取る', async () => {
+    const drawCalls: unknown[][] = [];
+    const canvasSizes: Array<[number, number]> = [];
+    vi.stubGlobal(
+      'OffscreenCanvas',
+      class FakeOffscreenCanvas {
+        constructor(
+          public width: number,
+          public height: number,
+        ) {
+          canvasSizes.push([width, height]);
+        }
+        getContext() {
+          return {
+            drawImage: (...args: unknown[]) => drawCalls.push(args),
+            getImageData: (_x: number, _y: number, w: number, h: number) => ({
+              width: w,
+              height: h,
+              data: new Uint8ClampedArray(w * h * 4),
+            }),
+          };
+        }
+      },
+    );
+
+    // 横長 4800x2400 -> 2400x1200
+    const closeLandscape = vi.fn();
+    vi.stubGlobal(
+      'createImageBitmap',
+      vi.fn(async () => ({ width: 4800, height: 2400, close: closeLandscape })),
+    );
+    const landscape = await loadImageDataFromBlob(new Blob([new Uint8Array([1])]));
+    expect(landscape.width).toBe(MAX_DECODE_LONG_EDGE);
+    expect(landscape.height).toBe(MAX_DECODE_LONG_EDGE / 2);
+    expect(closeLandscape).toHaveBeenCalledOnce();
+
+    // 縦長 3000x6000 -> 1200x2400
+    const closePortrait = vi.fn();
+    vi.stubGlobal(
+      'createImageBitmap',
+      vi.fn(async () => ({ width: 3000, height: 6000, close: closePortrait })),
+    );
+    const portrait = await loadImageDataFromBlob(new Blob([new Uint8Array([1])]));
+    expect(portrait.width).toBe(MAX_DECODE_LONG_EDGE / 2);
+    expect(portrait.height).toBe(MAX_DECODE_LONG_EDGE);
+    expect(closePortrait).toHaveBeenCalledOnce();
+    expect(canvasSizes).toEqual([
+      [MAX_DECODE_LONG_EDGE, MAX_DECODE_LONG_EDGE / 2],
+      [MAX_DECODE_LONG_EDGE / 2, MAX_DECODE_LONG_EDGE],
+    ]);
+    expect(drawCalls).toHaveLength(2);
   });
 });

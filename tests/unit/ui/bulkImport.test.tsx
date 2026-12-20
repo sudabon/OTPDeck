@@ -302,4 +302,63 @@ describe('BulkImport (10.1–10.4)', () => {
 
     disconnect();
   });
+
+  test('一括取り込みで容量超過やツリーエラーが起きたら原因別の文言とログを出す', async () => {
+    const { store, local, setupUser, disconnect } = await createUnlockedHarness(
+      createEmptyVault({ now: 1000 }),
+    );
+    const user = setupUser();
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      store.browse.getState().openBulkImport();
+      render(<Panel store={store} />);
+      const dialog = within(screen.getByRole('dialog', { name: '一括取り込み' }));
+      fireEvent.change(dialog.getByRole('textbox'), {
+        target: { value: 'otpauth://totp/ACME:alice?secret=JBSWY3DPEHPK3PXP&issuer=ACME' },
+      });
+      await user.click(dialog.getByRole('button', { name: '読み込む' }));
+
+      local.set.mockRejectedValueOnce(
+        new DOMException('QUOTA_BYTES quota exceeded', 'QuotaExceededError'),
+      );
+      await user.click(dialog.getByRole('button', { name: '取り込む' }));
+      expect(await dialog.findByText(/保存容量の上限/)).toBeTruthy();
+
+      vi.spyOn(store.repo, 'mutate').mockResolvedValueOnce({
+        ok: false,
+        error: { code: 'DEPTH_EXCEEDED' },
+      });
+      await user.click(dialog.getByRole('button', { name: '取り込む' }));
+      expect(await dialog.findByText(/階層の上限/)).toBeTruthy();
+      expect(log).toHaveBeenCalledWith(expect.stringContaining('DEPTH_EXCEEDED'));
+    } finally {
+      log.mockRestore();
+      disconnect();
+    }
+  });
+
+  test('一括保存中にロックが重なっても保存が成功していれば破棄警告を取り下げる', async () => {
+    const { store, local, setupUser, disconnect } = await createUnlockedHarness(
+      createEmptyVault({ now: 1000 }),
+    );
+    const user = setupUser();
+    store.browse.getState().openBulkImport();
+    render(<Panel store={store} />);
+    const dialog = within(screen.getByRole('dialog', { name: '一括取り込み' }));
+    fireEvent.change(dialog.getByRole('textbox'), {
+      target: { value: 'otpauth://totp/ACME:alice?secret=JBSWY3DPEHPK3PXP&issuer=ACME' },
+    });
+    await user.click(dialog.getByRole('button', { name: '読み込む' }));
+    const origSet = local.set.getMockImplementation()!;
+    local.set.mockImplementationOnce(async (items) => {
+      await origSet(items);
+      store.lockLocal();
+    });
+    await user.click(dialog.getByRole('button', { name: '取り込む' }));
+    await waitFor(() => {
+      expect(store.getSnapshot().status).toBe('locked');
+      expect(store.getSnapshot().importWarning).toBeNull();
+    });
+    disconnect();
+  });
 });

@@ -175,6 +175,18 @@ export function Browse({ store, headerActions }: BrowseProps) {
     position: RowMenuPosition;
     recent: boolean;
   } | null>(null);
+  useEffect(() => {
+    if (!rowMenu) return;
+    const unsubscribe = store.subscribe(() => {
+      const nextVault = store.getSnapshot().vault;
+      if (!nextVault || !nextVault.nodes[rowMenu.nodeId] || !isOnTree(nextVault, rowMenu.nodeId)) {
+        setRowMenu(null);
+      }
+    });
+    return () => {
+      unsubscribe();
+    };
+  }, [rowMenu, store]);
   const [renameStart, setRenameStart] = useState({ name: '', recent: false });
   const renamingRecent = renameStart.recent;
   const [editingEntryId, setEditingEntryId] = useState<NodeId | null>(null);
@@ -474,7 +486,7 @@ export function Browse({ store, headerActions }: BrowseProps) {
   );
 
   const handleStartCreateFolder = useCallback(() => {
-    store.browse.getState().startCreatingFolder();
+    store.browse.getState().startCreatingFolder(store.getSnapshot().vault);
   }, [store]);
 
   const neighborRowKeys = useCallback(
@@ -776,7 +788,7 @@ export function Browse({ store, headerActions }: BrowseProps) {
 
       if (!draggedId) return;
       const latestVault = store.getSnapshot().vault;
-      // 他ウィンドウでドラッグ中の項目が消えていたら何もせずトーストも出さない（06-add-hierarchy-editing タスク 10.1）
+      // 他ウィンドウでドラッグ中の項目が消えていたら何もせずトーストも出さない。
       if (!latestVault || !isOnTree(latestVault, draggedId)) return;
 
       const parsed = parseDropTarget(event.over?.id);
@@ -1328,6 +1340,7 @@ export function Browse({ store, headerActions }: BrowseProps) {
 
       {rowMenu && vault.nodes[rowMenu.nodeId] && isOnTree(vault, rowMenu.nodeId) && (
         <RowMenu
+          key={`${rowMenu.nodeId}:${rowMenu.recent ? 'recent' : 'list'}`}
           node={vault.nodes[rowMenu.nodeId]!}
           position={rowMenu.position}
           browse={store.browse}

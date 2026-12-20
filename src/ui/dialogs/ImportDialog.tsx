@@ -37,11 +37,13 @@ import { createCodeCache } from '../codeCache';
 import { focusable, isFocusLost } from '../focus';
 import { CodeDisplay } from '../components/CodeDisplay';
 import {
+  DISCARDED_IMPORT_MESSAGE,
   formatDuplicateEntryWarning,
   SUPERSEDED_SAVE_FAILED_MESSAGE,
   TARGET_NOT_FOUND_MESSAGE,
 } from '../importMessages';
-import type { ImportRequest, PanelStore } from '../store';
+import { treeErrorMessage } from '../edit/messages';
+import { errorMessage, type ImportRequest, type PanelStore } from '../store';
 import { FolderPicker } from './FolderPicker';
 import styles from './ImportDialog.module.css';
 
@@ -309,13 +311,20 @@ export function ImportDialog({ store, request, fallback }: ImportDialogProps) {
         if (code === 'NOT_FOUND') {
           setSaveError(TARGET_NOT_FOUND_MESSAGE);
         } else {
-          setSaveError('保存に失敗しました。もう一度お試しください');
+          setSaveError(treeErrorMessage(code));
         }
         return;
       }
 
       tempCodeCache.clear();
-      if (!isCurrent) return;
+      if (!isCurrent) {
+        // 保存自体は成功しているため、ロックと重なった場合の「破棄した」警告を取り下げる。
+        const snap = store.getSnapshot();
+        if (snap.status !== 'unlocked' && snap.importWarning === DISCARDED_IMPORT_MESSAGE) {
+          store.dismissImportWarning();
+        }
+        return;
+      }
       const browseState = store.browse.getState();
       browseState.clearPendingImport();
       browseState.closeManualImport();
@@ -329,7 +338,7 @@ export function ImportDialog({ store, request, fallback }: ImportDialogProps) {
       if (store.browse.getState().pendingImport !== request) {
         notifySupersededFailure();
       } else {
-        setSaveError('保存に失敗しました。もう一度お試しください');
+        setSaveError(errorMessage(error, '保存に失敗しました。もう一度お試しください'));
       }
     } finally {
       submitting.current = false;

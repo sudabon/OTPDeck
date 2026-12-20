@@ -220,4 +220,20 @@ describe('VAULT_LOCKED によるクリーンアップと最終使用時刻のデ
     await store.flushLastUsed();
     expect((store.getSnapshot().vault!.nodes[ids.prodAdmin] as EntryNode).lastUsedAt).toBe(9000);
   });
+
+  test('検索中に startCreatingFolder を呼ぶと検索をクリアしてフォルダ作成状態に入る', async () => {
+    const { store } = createFixture();
+    await store.setup('password1234');
+    const { vault } = createSmallVault();
+    await store.repo.mutate(() => ({ ok: true, value: vault }));
+
+    store.browse.getState().setSearchQuery('prod', store.getSnapshot().vault);
+    expect(store.browse.getState().searchQuery).toBe('prod');
+    expect(store.browse.getState().searchOrder.length).toBeGreaterThan(0);
+
+    store.browse.getState().startCreatingFolder(store.getSnapshot().vault);
+    expect(store.browse.getState().searchQuery).toBe('');
+    expect(store.browse.getState().searchOrder).toEqual([]);
+    expect(store.browse.getState().edit.creatingFolder).toBe(true);
+  });
 });

@@ -22,6 +22,7 @@ const pageSender = (tabId: number, frameId = 0) =>
 
 function setup() {
   const qr = fakeQrChrome();
+  qr.tabs.query.mockResolvedValue([{ id: 3, windowId: 7 }]);
   vi.stubGlobal('chrome', {
     ...qr,
     runtime: { ...qr.runtime, id: 'self', getURL: (path: string) => origin + path },
@@ -396,5 +397,29 @@ test('パネルからのキャンセル処理が失敗しても例外を握り�
     expect(sent).toEqual([{ type: 'QR_CAPTURE_CANCELLED', windowId: 7 }]);
   } finally {
     errorSpy.mockRestore();
+  }
+});
+
+test('撮影前または撮影中に別タブへ切り替わったら撮影結果を送らず capture_error', async () => {
+  // 1) 撮影前に別タブがアクティブになっている
+  {
+    const { qr, session, worker, sent } = setup();
+    qr.tabs.query.mockResolvedValue([{ id: 9, windowId: 7 }]);
+    await session.set({ [QR_CAPTURE_KEY]: waiting(3) });
+    await worker.handleMessage(region, pageSender(3));
+    expect(qr.tabs.captureVisibleTab).not.toHaveBeenCalled();
+    expect(sent).toEqual([{ type: 'QR_CAPTURE_FAILED', reason: 'capture_error', windowId: 7 }]);
+  }
+
+  // 2) 撮影中に別タブへ切り替わった
+  {
+    const { qr, session, worker, sent } = setup();
+    qr.tabs.query
+      .mockResolvedValueOnce([{ id: 3, windowId: 7 }])
+      .mockResolvedValueOnce([{ id: 9, windowId: 7 }]);
+    await session.set({ [QR_CAPTURE_KEY]: waiting(3) });
+    await worker.handleMessage(region, pageSender(3));
+    expect(qr.tabs.captureVisibleTab).toHaveBeenCalledOnce();
+    expect(sent).toEqual([{ type: 'QR_CAPTURE_FAILED', reason: 'capture_error', windowId: 7 }]);
   }
 });

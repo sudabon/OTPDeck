@@ -79,6 +79,8 @@ describe('classifyManualInput', () => {
     ['桁数未対応', 'otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&digits=10', 'INVALID_DIGITS'],
     ['周期不正', 'otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&period=0', 'INVALID_PERIOD'],
     ['ラベルのエンコード不正', 'otpauth://totp/%ZZ?secret=JBSWY3DPEHPK3PXP', 'INVALID_URI'],
+    ['otpauth-migration URI', 'otpauth-migration://offline?data=abc', 'NOT_OTPAUTH'],
+    ['その他の URL', 'https://example.com/setup', 'NOT_OTPAUTH'],
     ['Base32 不正文字', 'JBSW1!Y3DP', 'BASE32_INVALID_CHAR'],
     ['Base32 長さ不正（余り1）', 'JBSWY3DPA', 'BASE32_INVALID_FORMAT'],
     ['Base32 端数ビット不正（A2）', 'AB', 'BASE32_INVALID_FORMAT'],

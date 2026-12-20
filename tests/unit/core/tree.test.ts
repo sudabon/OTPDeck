@@ -741,6 +741,23 @@ describe('trash / restore / purge / emptyTrash', () => {
 
     // On-tree node restore -> INVALID_TARGET
     expectErr(v, (cur) => restore(cur, ['n8'], ctx()), 'INVALID_TARGET');
+
+    // Multiple IDs restore is independent of parent/child order
+    let v2 = createEmptyVault(ctx());
+    v2 = expectOk(v2, (cur) => createFolder(cur, ROOT_ID, 'parent', undefined, undefined, ctx()));
+    const parentId = folderChildren(v2, ROOT_ID)[0]!;
+    v2 = expectOk(v2, (cur) =>
+      addEntry(cur, parentId, { name: 'child', otp: SAMPLE_OTP }, undefined, ctx()),
+    );
+    const childId = folderChildren(v2, parentId)[0]!;
+    v2 = expectOk(v2, (cur) => trash(cur, [childId], ctx()));
+    v2 = expectOk(v2, (cur) => trash(cur, [parentId], ctx()));
+    const restoredChildFirst = expectOk(v2, (cur) => restore(cur, [childId, parentId], ctx()));
+    const restoredParentFirst = expectOk(v2, (cur) => restore(cur, [parentId, childId], ctx()));
+    expect(restoredChildFirst.nodes[parentId]?.parentId).toBe(ROOT_ID);
+    expect(restoredChildFirst.nodes[childId]?.parentId).toBe(parentId);
+    expect(restoredParentFirst.nodes[parentId]?.parentId).toBe(ROOT_ID);
+    expect(restoredParentFirst.nodes[childId]?.parentId).toBe(parentId);
   });
 
   test('purge & emptyTrash: 配下ごとの完全削除・ツリー上ノード拒否・空ゴミ箱', () => {

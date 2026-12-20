@@ -929,7 +929,7 @@ export function dissolveFolder(
   return ok({ ...v, nodes: nextNodes });
 }
 
-// 選択範囲の最上位だけを親の children から外す。子孫は内部の親子関係を保ったまま復元する。
+// 選択範囲の最上位だけを親の children から外す。子孫は内部の親子関係を保ったままゴミ箱に移す。
 export function trash(v: Vault, ids: NodeId[], ctx?: TreeContext): Result<Vault, TreeError> {
   for (const id of ids) {
     if (!isOnTree(v, id)) return err('NOT_FOUND', id);
@@ -984,11 +984,31 @@ export function restore(v: Vault, ids: NodeId[], ctx?: TreeContext): Result<Vaul
   }
 
   const unique = dedupeIds(ids);
+  // 元の親（deletedFrom）が同時に復元される場合は、渡された順によらず親を先に復元する。
+  const uniqueSet = new Set(unique);
+  const ordered: NodeId[] = [];
+  const visited = new Set<NodeId>();
+  const visiting = new Set<NodeId>();
+  const visit = (id: NodeId) => {
+    if (visited.has(id) || visiting.has(id)) return;
+    visiting.add(id);
+    const origParent = v.nodes[id]?.deletedFrom;
+    if (origParent !== undefined && uniqueSet.has(origParent)) {
+      visit(origParent);
+    }
+    visiting.delete(id);
+    visited.add(id);
+    ordered.push(id);
+  };
+  for (const id of unique) {
+    visit(id);
+  }
+
   const now = resolveNow(ctx);
   const nextNodes: Record<NodeId, TreeNode> = { ...v.nodes };
   const working: Vault = { ...v, nodes: nextNodes };
 
-  for (const id of unique) {
+  for (const id of ordered) {
     const node = nextNodes[id]!;
     const origParentId = node.deletedFrom;
     // 元の親がツリー上にない場合や、配下を含めて深さの上限を超える場合はホームへ戻す。

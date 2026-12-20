@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import {
   addEntry,
   createEmptyVault,
   createFolder,
+  restore,
   trash,
   updateEntry,
 } from '../../../src/core/tree';
@@ -449,6 +450,39 @@ describe('ブラウズ画面・ドリルダウン・ヘッダー・パンくず�
       configurable: true,
       value: 'visible',
     });
+
+    h.disconnect();
+  });
+
+  test('行メニューを開いた項目が他ウィンドウで削除された後、復元されてもメニューが再表示されない', async () => {
+    const { vault, ids } = createSmallVault();
+    const h = await createUnlockedHarness(vault);
+    const user = h.setupUser();
+    render(<Panel store={h.store} />);
+
+    // ホームのエントリ行でコンテキストメニューを開く
+    fireEvent.contextMenu(screen.getByTestId(`entry-row-${ids.personal}`));
+    expect(screen.getByTestId('row-menu')).toBeTruthy();
+
+    // 対象項目がゴミ箱へ移動されるとメニューが閉じる
+    await act(async () => {
+      await h.store.repo.mutate((v) => trash(v, [ids.personal]));
+    });
+    await waitFor(() => expect(screen.queryByTestId('row-menu')).toBeNull());
+
+    // その後復元されても行メニューが突然再表示されない
+    await act(async () => {
+      await h.store.repo.mutate((v) => restore(v, [ids.personal]));
+    });
+    await waitFor(() => expect(screen.getByTestId(`entry-row-${ids.personal}`)).toBeTruthy());
+    expect(screen.queryByTestId('row-menu')).toBeNull();
+
+    // 検索中に「追加 → フォルダ」を選ぶと検索がクリアされてフォルダ作成入力欄が表示される
+    await user.type(screen.getByRole('searchbox', { name: '検索' }), 'prod');
+    await user.click(screen.getByRole('button', { name: '追加' }));
+    await user.click(screen.getByRole('menuitem', { name: 'フォルダ' }));
+    expect((screen.getByRole('searchbox', { name: '検索' }) as HTMLInputElement).value).toBe('');
+    expect(screen.getByRole('textbox', { name: '新しいフォルダ名' })).toBeTruthy();
 
     h.disconnect();
   });

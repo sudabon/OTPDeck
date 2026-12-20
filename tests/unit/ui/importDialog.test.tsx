@@ -545,4 +545,52 @@ describe('ImportDialog (9.1–9.7)', () => {
 
     disconnect();
   });
+
+  test('容量超過エラー時は原因別の文言を表示する', async () => {
+    const { store, local, setupUser, disconnect } = await createUnlockedHarness();
+    const user = setupUser();
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      render(<Panel store={store} />);
+      store.browse.getState().startImport({
+        otp: { secret: 'MFRGGZDFMZTWQ2LK', algorithm: 'SHA1', digits: 6, period: 30 },
+        issuer: 'ACME',
+        account: 'ops',
+        openedAt: ROOT_ID,
+      });
+      const dialog = await screen.findByRole('dialog', { name: '取り込み' });
+      local.set.mockRejectedValueOnce(
+        new DOMException('QUOTA_BYTES quota exceeded', 'QuotaExceededError'),
+      );
+      await user.click(within(dialog).getByRole('button', { name: '保存' }));
+      expect(await within(dialog).findByText(/保存容量の上限/)).toBeTruthy();
+    } finally {
+      log.mockRestore();
+      disconnect();
+    }
+  });
+
+  test('保存中にロックが重なっても保存が成功していれば破棄警告を取り下げる', async () => {
+    const { store, local, setupUser, disconnect } = await createUnlockedHarness();
+    const user = setupUser();
+    render(<Panel store={store} />);
+    store.browse.getState().startImport({
+      otp: { secret: 'MFRGGZDFMZTWQ2LK', algorithm: 'SHA1', digits: 6, period: 30 },
+      issuer: 'ACME',
+      account: 'ops',
+      openedAt: ROOT_ID,
+    });
+    const dialog = await screen.findByRole('dialog', { name: '取り込み' });
+    const origSet = local.set.getMockImplementation()!;
+    local.set.mockImplementationOnce(async (items) => {
+      await origSet(items);
+      store.lockLocal();
+    });
+    await user.click(within(dialog).getByRole('button', { name: '保存' }));
+    await waitFor(() => {
+      expect(store.getSnapshot().status).toBe('locked');
+      expect(store.getSnapshot().importWarning).toBeNull();
+    });
+    disconnect();
+  });
 });

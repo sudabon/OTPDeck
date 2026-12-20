@@ -8,7 +8,7 @@ import styles from './QrCaptureBanner.module.css';
 
 interface Props {
   qr: QrCaptureController;
-  /** ロック画面などブラウズ画面以外を表示しているか。 */
+  /** ボールトが未解除か（status !== 'unlocked'）。true のとき保留中の読み取りを解除待ちとして案内する。 */
   locked: boolean;
 }
 

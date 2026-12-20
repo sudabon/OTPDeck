@@ -20,6 +20,7 @@ import {
 import {
   AlreadyExistsError,
   createVaultRepo,
+  InvalidVaultMutationError,
   LockedError,
   VAULT_LOCK,
   type VaultState,
@@ -247,10 +248,26 @@ test('ツリーの構造が正しくても不正な OTP は保存しない', asy
       assertInvariants(next.value);
       return next;
     }),
-  ).rejects.toThrow('Invalid vault mutation');
+  ).rejects.toThrow(InvalidVaultMutationError);
   expect(local.set).not.toHaveBeenCalled();
   expect(await a.readBlob()).toEqual(blob);
   expect(a.update).not.toHaveBeenCalled();
+});
+
+test('mutate は検証後のコピーを暗号化して保存する', async () => {
+  const { a } = await pair();
+  const res = await a.mutate((v) => {
+    const next = createFolder(v, ROOT_ID, 'clean', undefined, undefined, { genId: () => 'f1' });
+    if (!next.ok) return next;
+    (next.value.nodes.f1 as unknown as Record<string, unknown>).unexpectedExtra = 'leak';
+    return next;
+  });
+  expect(res.ok).toBe(true);
+  if (res.ok) {
+    expect('unexpectedExtra' in res.value.nodes.f1!).toBe(false);
+  }
+  const stored = await unlockVaultBlob((await a.readBlob())!, password);
+  expect('unexpectedExtra' in stored.vault.nodes.f1!).toBe(false);
 });
 
 test('不変条件に違反するボールトは暗号化・保存せず拒否する', async () => {
